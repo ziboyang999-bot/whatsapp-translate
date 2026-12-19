@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.7.0
+// @version      4.7.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,7 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.7.0（大肥鱼）
+// WhatsApp 翻译助手 v4.7.1（大肥鱼）
 // v4.7.0：高级感精修——统一字阶/30px 控件高/分组发丝分隔线，按钮三级层级（主操作/次级/文本），
 // 齿轮改 SVG 图标对齐，边框与阴影收细收柔，放大镜动效收敛为 subtle，面板圆角/间距统一。
 // v4.6.4：沉浸光去热点——环境光改居中宽幅均匀低亮、不跟随指针，消除检查更新/设置处亮斑；
@@ -55,7 +55,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.7.0';
+  const DFY_VERSION = '4.7.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。

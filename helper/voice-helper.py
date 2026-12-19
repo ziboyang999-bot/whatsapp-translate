@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "4.7.0"
+VERSION = "4.7.1"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -487,8 +487,17 @@ def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
             "User-Agent": "dfy-voice-helper/" + VERSION,
             "Cache-Control": "no-cache, no-store, max-age=0",
             "Pragma": "no-cache"})
+        chunks, got = [], 0
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = r.read(max_bytes + 1)
+            while True:  # 分块读：timeout 是单块等待上限，慢但活着的线路不被一刀切
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > max_bytes:
+                    raise UpdateError("下载文件过大，已中止")
+                chunks.append(chunk)
+        data = b"".join(chunks)
     if len(data) > max_bytes:
         raise UpdateError("下载文件过大，已中止")
     return data
@@ -575,6 +584,85 @@ def _safe_path(n):
 def _safe_members(zf):
     return [_safe_path(n) for n in zf.namelist() if not n.replace("\\", "/").endswith("/")]
 
+_UPDATE_CACHE_DIR = os.path.join(BASE_DIR, ".update-cache")
+
+def _cached_file(want):
+    """断点续传缓存：上次更新已下好且 sha 对的文件直接复用，不重复下载。"""
+    if not want:
+        return None
+    path = os.path.join(_UPDATE_CACHE_DIR, want + ".bin")
+    try:
+        with open(path, "rb") as f:
+            data = f.read(10 * 1024 * 1024 + 1)
+        if hashlib.sha256(data).hexdigest() == want:
+            return data
+    except Exception:
+        pass
+    return None
+
+def _store_cached(want, data):
+    try:
+        os.makedirs(_UPDATE_CACHE_DIR, exist_ok=True)
+        tmp = os.path.join(_UPDATE_CACHE_DIR, want + ".part")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(_UPDATE_CACHE_DIR, want + ".bin"))
+    except Exception:
+        pass
+
+def _existing_file(n, want):
+    """本机已有文件 sha 已对上（如未变更文件）直接复用，少下一次。"""
+    cands = [os.path.join(os.path.dirname(BASE_DIR), *n.split("/")),
+             os.path.join(BASE_DIR, *n.split("/")[1:])] if "/" in n else []
+    for path in cands:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(10 * 1024 * 1024 + 1)
+            if hashlib.sha256(data).hexdigest() == want:
+                return data
+        except Exception:
+            continue
+    return None
+
+def _download_one(n, url, want):
+    """单文件下载 v4.7.1：全部镜像线路分轮重试（不再只试前5条），
+    超时逐轮加长 30/45/60s，SSL 握手失败换线重试；下好的进断点缓存，
+    更新失败后重点更新只补缺的文件。"""
+    if not want:
+        raise UpdateError("文件缺 sha256：" + n)
+    data = _cached_file(want) or _existing_file(n, want)
+    if data is not None:
+        return n, data
+    cands = _url_candidates(url)  # 全部线路：4 jsDelivr 节点+3 新鲜镜像+raw
+    last_err = None
+    rounds = [(cands[:4], 30), (cands[4:], 45), (cands, 60)]
+    for rnd, (batch, timeout) in enumerate(rounds):
+        if not batch:
+            continue
+        if rnd:
+            time.sleep(1.5 * rnd)  # SSL 抖动退避后再试
+        ex = ThreadPoolExecutor(max_workers=len(batch))
+        try:
+            futs = [ex.submit(_fetch_bytes, c, timeout, 10 * 1024 * 1024)
+                    for c in batch]
+            try:
+                for fut in as_completed(futs, timeout=timeout + 15):
+                    try:
+                        data = fut.result()
+                    except Exception as e:
+                        last_err = e
+                        continue
+                    if hashlib.sha256(data).hexdigest() == want:
+                        _store_cached(want, data)
+                        return n, data
+                    last_err = UpdateError("sha256 对不上")
+            except Exception as e:  # as_completed 整体超时：进下一轮换线
+                last_err = e
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    raise UpdateError("下载失败：" + n + "（已试全部线路3轮："
+                      + str(last_err)[:120] + "）已下好的文件已缓存，再点更新只补这个")
+
 def _stage_update(man, manifest_url, td):
     """把新版文件下载/解包到临时目录 td，全部校验通过才返回 (names, new_ver)。
     files 逐文件模式优先（jsDelivr 镜像托管）；无 files 时走旧 zip_url 整包模式。"""
@@ -599,28 +687,9 @@ def _stage_update(man, manifest_url, td):
             jobs.append((n, urllib.parse.urljoin(manifest_url, str(item["url"])),
                          str(item.get("sha256") or "").strip().lower()))
         def _dl(job):
-            n, url, want = job
-            if not want:
-                raise UpdateError("文件缺 sha256：" + n)
-            # 每文件多线路竞速，先到且校验对的胜出；慢线路不再串行拖住整包
-            cands = _url_candidates(url)[:5]
-            ex = ThreadPoolExecutor(max_workers=len(cands))
-            try:
-                futs = [ex.submit(_fetch_bytes, c, 15, 10 * 1024 * 1024) for c in cands]
-                last_err = None
-                for fut in as_completed(futs, timeout=20):
-                    try:
-                        data = fut.result()
-                    except Exception as e:
-                        last_err = e; continue
-                    if hashlib.sha256(data).hexdigest() == want:
-                        return n, data
-                    last_err = UpdateError("sha256 对不上")
-                raise UpdateError("下载失败：" + n + "（" + str(last_err)[:120] + "）")
-            finally:
-                ex.shutdown(wait=False, cancel_futures=True)
+            return _download_one(*job)
         names = []
-        with ThreadPoolExecutor(max_workers=min(11, total_files)) as ex:
+        with ThreadPoolExecutor(max_workers=min(6, total_files)) as ex:
             futs = [ex.submit(_dl, j) for j in jobs]
             for fut in as_completed(futs):
                 n, data = fut.result()
@@ -636,12 +705,16 @@ def _stage_update(man, manifest_url, td):
         zip_url = urllib.parse.urljoin(manifest_url, str(man["zip_url"]))
         _set_progress("downloading", 20, "下载更新包中…", done=0, total=1, current="更新包")
         data, last_err = None, None
-        for cand in _url_candidates(zip_url):
-            try:
-                data = _fetch_bytes(cand, timeout=120)
+        for _rnd in range(2):
+            for cand in _url_candidates(zip_url):
+                try:
+                    data = _fetch_bytes(cand, timeout=120)
+                    break
+                except Exception as e:
+                    last_err = e
+            if data is not None:
                 break
-            except Exception as e:
-                last_err = e
+            time.sleep(2)
         if data is None:
             raise UpdateError("下载更新包失败：" + str(last_err)[:160])
         want_sha = str(man.get("sha256") or "").strip().lower()
