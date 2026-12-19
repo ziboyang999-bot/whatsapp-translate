@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "5.0.7"
+VERSION = "5.1.0"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒

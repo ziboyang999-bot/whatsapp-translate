@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.0.7
+// @version      5.1.0
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,11 @@
 
 
 
-// WhatsApp 翻译助手 v5.0.7（大肥鱼）
+// WhatsApp 翻译助手 v5.1.0（大肥鱼）
+// v5.1.0：PI 合同章+卖家签字可填字段——表单里上传合同章图片（自动去白底/
+// 裁边/压缩），签字可上传图片或手写签名板绘制，上传一次本地记住，生成
+// PDF/打印时签字落在卖家签字线上、合同章微倾斜压线盖章；各自可开关、
+// 可换图、可删除。图只存模板不进历史 PI，避免存储膨胀。
 // v5.0.7：修点 PI 语言选项直接退出 PI 面板——菜单挂 body 顶层后，旧版残留的
 // 点面板外关闭监听（无菜单豁免）把菜单点击当面板外点击。语言菜单/触发器在
 // window 捕获阶段拦下 pointerdown，旧监听收不到；面板关闭监听加代际守卫并
@@ -104,7 +108,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.7';
+  const DFY_VERSION = '5.1.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -726,6 +730,58 @@
     font-size:12.5px; color:var(--dfy-p-sub);
   }
   #dfy-pi .dfy-pi-totals b{ color:var(--dfy-p-text); font-variant-numeric:tabular-nums; }
+  /* v5.1.0 PI 合同章字段：预览+上传/开关/删除，面板实色可读 */
+  #dfy-pi .dfy-pi-stamp{
+    display:flex; gap:12px; align-items:center; padding:10px 12px;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); border-radius:14px;
+  }
+  #dfy-pi .dfy-pi-stamp-preview{
+    flex:none; width:76px; height:76px; border-radius:12px; overflow:hidden;
+    display:flex; align-items:center; justify-content:center; text-align:center;
+    background:#ffffff; border:1px dashed var(--dfy-p-line);
+    color:#8a8f98; font-size:11px; line-height:1.5; padding:4px; box-sizing:border-box;
+  }
+  #dfy-pi .dfy-pi-stamp-preview img{ max-width:100%; max-height:100%; object-fit:contain; display:block; }
+  #dfy-pi .dfy-pi-stamp-main{ flex:1; min-width:0; display:flex; flex-direction:column; gap:7px; }
+  #dfy-pi .dfy-pi-stamp-row{ display:flex; gap:7px; align-items:center; flex-wrap:wrap; }
+  #dfy-pi .dfy-pi-stamp-row button{
+    appearance:none; border:1px solid var(--dfy-p-line); background:transparent;
+    color:var(--dfy-p-text); padding:5px 12px; border-radius:999px;
+    font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
+    transition:background .18s ease, opacity .18s ease;
+  }
+  #dfy-pi .dfy-pi-stamp-row button:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-pi .dfy-pi-stamp-row button:disabled{ opacity:.4; cursor:default; }
+  #dfy-pi .dfy-pi-stamp-toggle{
+    display:inline-flex !important; flex-direction:row !important; align-items:center; gap:6px;
+    font-size:12px !important; font-weight:600; color:var(--dfy-p-text) !important; cursor:pointer;
+  }
+  #dfy-pi .dfy-pi-stamp-toggle input{ width:auto !important; accent-color:#c5a253; cursor:pointer; }
+  #dfy-pi .dfy-pi-stamp-hint{ font-size:11px; color:var(--dfy-p-sub); line-height:1.55; }
+  #dfy-pi .dfy-pi-sig-preview{ width:118px; }
+  /* v5.1.0 手写签名板：全屏遮罩+白纸画布，鼠标/触摸/触控笔都能写 */
+  .dfy-sig-pad-mask{
+    position:fixed; inset:0; z-index:100001; display:flex; align-items:center; justify-content:center;
+    background:rgba(0,0,0,.55); padding:18px; box-sizing:border-box;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  .dfy-sig-pad{
+    width:min(640px,100%); background:#1c1c1f; color:#fff; border-radius:20px; padding:16px;
+    border:1px solid rgba(255,255,255,.24); box-shadow:0 24px 70px rgba(0,0,0,.6); box-sizing:border-box;
+  }
+  .dfy-sig-pad[data-dfy-theme="light"]{ background:#fff; color:#111113; border-color:rgba(0,0,0,.16); }
+  .dfy-sig-pad-title{ font-weight:600; font-size:14px; margin-bottom:10px; }
+  .dfy-sig-pad canvas{
+    display:block; width:100%; height:240px; background:#fff; border-radius:14px;
+    border:1px dashed #c9ccd2; touch-action:none; cursor:crosshair; box-sizing:border-box;
+  }
+  .dfy-sig-pad-row{ display:flex; gap:8px; justify-content:flex-end; margin-top:12px; flex-wrap:wrap; }
+  .dfy-sig-pad-row button{
+    appearance:none; border:1px solid rgba(127,127,127,.45); background:transparent; color:inherit;
+    padding:7px 16px; border-radius:999px; font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit;
+  }
+  .dfy-sig-pad-row button.dfy-sig-use{ background:#f5f5f7; color:#141416; border-color:transparent; }
+  .dfy-sig-pad[data-dfy-theme="light"] .dfy-sig-pad-row button.dfy-sig-use{ background:#1c1c1f; color:#fff; }
   #dfy-pi .dfy-pi-actions{
     display:grid; gap:7px; padding:11px 14px 13px; flex:none;
     grid-template-columns:minmax(0,1fr) minmax(0,1fr);
@@ -3270,8 +3326,10 @@
       try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* 配额满时忽略 */ }
     },
   };
-  let dfyPiSettings = null; // {sellerCompany,sellerPhone,sellerWhatsApp,sellerEmail,sellerAddress,bank...,payment,delivery,seqDate,seq}
-  let dfyPiHistory = null;  // [{id,piNo,date,buyerCompany,total,data}]
+  let dfyPiSettings = null; // {sellerCompany,...,bank...,payment,delivery,lang,summaryLang,stampImage,stampEnabled,seqDate,seq}
+  let dfyPiHistory = null;  // [{id,piNo,date,buyerCompany,total,data}]（data 不含章图，只记 stampEnabled）
+  let piStampEnabled = true; // 当前 PI 是否盖章（模板偏好，历史 PI 可覆盖）
+  let piSignatureEnabled = true; // 当前 PI 是否带卖家签字
   const piToday = () => {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -3284,6 +3342,10 @@
   async function ensurePiData() {
     if (!dfyPiSettings) {
       dfyPiSettings = migrateContactFields((await dfyStore.load('dfyPiSettingsV1')) || {}, 'seller');
+      if (typeof dfyPiSettings.stampImage !== 'string') dfyPiSettings.stampImage = '';
+      if (typeof dfyPiSettings.stampEnabled === 'boolean') piStampEnabled = dfyPiSettings.stampEnabled;
+      if (typeof dfyPiSettings.signatureImage !== 'string') dfyPiSettings.signatureImage = '';
+      if (typeof dfyPiSettings.signatureEnabled === 'boolean') piSignatureEnabled = dfyPiSettings.signatureEnabled;
     }
     if (!dfyPiHistory) {
       const h = await dfyStore.load('dfyPiHistoryV1');
@@ -3421,6 +3483,11 @@
     });
     if (!d.items.length) d.items.push({ model: '', spec: '', size: '', qty: '', price: '', image: '' });
     d.freight = d.freight || '0';
+    // v5.1.0 合同章/卖家签字：图存模板（dfyPiSettings），当前 PI 只带开关+生成用图
+    d.stampEnabled = piStampEnabled;
+    d.stampImage = (piStampEnabled && dfyPiSettings && dfyPiSettings.stampImage) || '';
+    d.signatureEnabled = piSignatureEnabled;
+    d.signatureImage = (piSignatureEnabled && dfyPiSettings && dfyPiSettings.signatureImage) || '';
     return d;
   }
   function piField(label, key, opts) {
@@ -3615,6 +3682,264 @@
       img.src = url;
     });
   }
+  // v5.1.0 合同章/签字图处理：压缩、去白底（近白低饱和像素变透明，红章/黑字保留）、
+  // 裁掉透明边，导出 PNG 保留透明，盖到 PI 上不带白框
+  function processSealImageFile(file, maxSide) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        try {
+          const scale = Math.min(1, (maxSide || 700) / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          const data = ctx.getImageData(0, 0, c.width, c.height);
+          const px = data.data;
+          let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+          for (let y = 0; y < c.height; y++) {
+            for (let x = 0; x < c.width; x++) {
+              const i = (y * c.width + x) * 4;
+              const r = px[i], g = px[i + 1], b = px[i + 2];
+              const mn = Math.min(r, g, b), sat = Math.max(r, g, b) - mn;
+              if (mn > 245 && sat < 18) px[i + 3] = 0;
+              else if (mn > 205 && sat < 35) px[i + 3] = Math.round(px[i + 3] * Math.max(0, (245 - mn) / 40));
+              if (px[i + 3] > 12) {
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+              }
+            }
+          }
+          if (maxX < 0) { reject(new Error('图片是空白的')); return; }
+          ctx.putImageData(data, 0, 0);
+          const pad = 4;
+          minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+          maxX = Math.min(c.width - 1, maxX + pad); maxY = Math.min(c.height - 1, maxY + pad);
+          const out = document.createElement('canvas');
+          out.width = maxX - minX + 1; out.height = maxY - minY + 1;
+          out.getContext('2d').drawImage(c, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
+          let dataUrl = out.toDataURL('image/png');
+          if (dataUrl.length > 900000) { // 太大再缩一档，防 chrome.storage 配额
+            const s2 = 480 / Math.max(out.width, out.height);
+            const c2 = document.createElement('canvas');
+            c2.width = Math.max(1, Math.round(out.width * s2));
+            c2.height = Math.max(1, Math.round(out.height * s2));
+            c2.getContext('2d').drawImage(out, 0, 0, c2.width, c2.height);
+            dataUrl = c2.toDataURL('image/png');
+          }
+          resolve(dataUrl);
+        } catch (e) { reject(e); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读不了')); };
+      img.src = url;
+    });
+  }
+  function trimCanvasToDataUrl(src) {
+    const ctx = src.getContext('2d');
+    const data = ctx.getImageData(0, 0, src.width, src.height);
+    const px = data.data;
+    let minX = src.width, minY = src.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < src.height; y++) {
+      for (let x = 0; x < src.width; x++) {
+        if (px[(y * src.width + x) * 4 + 3] > 12) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return '';
+    const pad = 10;
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    maxX = Math.min(src.width - 1, maxX + pad); maxY = Math.min(src.height - 1, maxY + pad);
+    const out = document.createElement('canvas');
+    out.width = maxX - minX + 1; out.height = maxY - minY + 1;
+    out.getContext('2d').drawImage(src, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
+    return out.toDataURL('image/png');
+  }
+  const PI_SEAL_KINDS = {
+    stamp: { imgKey: 'stampImage', onKey: 'stampEnabled', name: '合同章', empty: '还没上传合同章',
+      hint: '上传一次自动记住，生成 PI 时盖在卖家签字处。透明底 PNG 最好，白底图会自动去白底。',
+      toggle: '在 PI 上盖章', upload: '上传合同章', change: '换合同章' },
+    signature: { imgKey: 'signatureImage', onKey: 'signatureEnabled', name: '卖家签字', empty: '还没上传签字',
+      hint: '可上传签字图片，也可点「手写签名」直接写。上传一次自动记住，生成 PI 时落在卖家签字线上。',
+      toggle: '在 PI 上签字', upload: '上传签字图', change: '换签字图' },
+  };
+  function piSealEnabled(kind) { return kind === 'stamp' ? piStampEnabled : piSignatureEnabled; }
+  function setPiSealEnabled(kind, on) {
+    if (kind === 'stamp') piStampEnabled = !!on; else piSignatureEnabled = !!on;
+  }
+  function paintPiSeals() {
+    const panel = document.getElementById('dfy-pi');
+    if (!panel) return;
+    Object.keys(PI_SEAL_KINDS).forEach((kind) => {
+      const box = panel.querySelector('[data-dfy-seal="' + kind + '"]');
+      if (!box) return;
+      const cfg = PI_SEAL_KINDS[kind];
+      const image = (dfyPiSettings && dfyPiSettings[cfg.imgKey]) || '';
+      const img = box.querySelector('.dfy-pi-seal-img');
+      const empty = box.querySelector('.dfy-pi-seal-empty');
+      const up = box.querySelector('.dfy-pi-seal-upload');
+      const rm = box.querySelector('.dfy-pi-seal-remove');
+      const tog = box.querySelector('.dfy-pi-stamp-toggle input');
+      if (image) { img.src = image; img.style.display = 'block'; empty.style.display = 'none'; }
+      else { img.removeAttribute('src'); img.style.display = 'none'; empty.style.display = 'block'; }
+      up.textContent = image ? cfg.change : cfg.upload;
+      rm.disabled = !image;
+      tog.checked = piSealEnabled(kind);
+      tog.disabled = !image;
+    });
+  }
+  async function savePiSeal(bar, kind, image, toast) {
+    await ensurePiData();
+    const cfg = PI_SEAL_KINDS[kind];
+    dfyPiSettings[cfg.imgKey] = image || '';
+    if (image) { setPiSealEnabled(kind, true); dfyPiSettings[cfg.onKey] = true; }
+    dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+    paintPiSeals();
+    if (toast) showToast(bar, toast);
+  }
+  function openSignaturePad(bar) {
+    document.querySelectorAll('.dfy-sig-pad-mask').forEach((n) => n.remove());
+    const panel = document.getElementById('dfy-pi');
+    const mask = document.createElement('div');
+    mask.className = 'dfy-sig-pad-mask';
+    const pad = document.createElement('div');
+    pad.className = 'dfy-sig-pad';
+    pad.dataset.dfyTheme = (panel && panel.dataset.dfyTheme) || 'dark';
+    const title = document.createElement('div');
+    title.className = 'dfy-sig-pad-title';
+    title.textContent = '手写签名（鼠标/手指/触控笔在白纸上写）';
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200; canvas.height = 480;
+    const row = document.createElement('div');
+    row.className = 'dfy-sig-pad-row';
+    const mkBtn = (label, cls, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; if (cls) b.className = cls; b.onclick = fn;
+      return b;
+    };
+    let dirty = false;
+    const close = () => {
+      window.removeEventListener('keydown', onKey, true);
+      mask.remove();
+    };
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault(); ev.stopPropagation(); close(); // 只关签名板，不关 PI
+    };
+    window.addEventListener('keydown', onKey, true);
+    row.append(
+      mkBtn('清空重写', '', () => {
+        canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        dirty = false;
+      }),
+      mkBtn('取消', '', close),
+      mkBtn('用这个签名', 'dfy-sig-use', async () => {
+        if (!dirty) { showToast(bar, '先在白纸上写签名'); return; }
+        const dataUrl = trimCanvasToDataUrl(canvas);
+        if (!dataUrl) { showToast(bar, '先在白纸上写签名'); return; }
+        close();
+        await savePiSeal(bar, 'signature', dataUrl, '签名已记住，生成 PI 时自动签上');
+      }),
+    );
+    pad.append(title, canvas, row);
+    mask.appendChild(pad);
+    mask.addEventListener('pointerdown', (ev) => { if (ev.target === mask) close(); });
+    document.body.appendChild(mask);
+    const ctx = canvas.getContext('2d');
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#17202a'; ctx.lineWidth = 5;
+    let drawing = false, last = null, mid = null;
+    const pos = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: (ev.clientX - r.left) * canvas.width / r.width,
+        y: (ev.clientY - r.top) * canvas.height / r.height };
+    };
+    canvas.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      drawing = true; last = pos(ev); mid = last; dirty = true;
+      ctx.beginPath(); ctx.arc(last.x, last.y, 2.5, 0, Math.PI * 2); ctx.fillStyle = '#17202a'; ctx.fill();
+    });
+    canvas.addEventListener('pointermove', (ev) => {
+      if (!drawing) return;
+      ev.preventDefault();
+      const p = pos(ev);
+      const m = { x: (last.x + p.x) / 2, y: (last.y + p.y) / 2 };
+      ctx.beginPath(); ctx.moveTo(mid.x, mid.y);
+      ctx.quadraticCurveTo(last.x, last.y, m.x, m.y); ctx.stroke();
+      last = p; mid = m;
+    });
+    const stop = () => { drawing = false; last = null; mid = null; };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+  }
+  function piSealField(bar, kind) {
+    const cfg = PI_SEAL_KINDS[kind];
+    const box = document.createElement('div');
+    box.className = 'dfy-pi-stamp';
+    box.dataset.dfySeal = kind;
+    const preview = document.createElement('div');
+    preview.className = 'dfy-pi-stamp-preview' + (kind === 'signature' ? ' dfy-pi-sig-preview' : '');
+    const img = document.createElement('img');
+    img.className = 'dfy-pi-seal-img'; img.alt = cfg.name; img.style.display = 'none';
+    const empty = document.createElement('span');
+    empty.className = 'dfy-pi-seal-empty'; empty.textContent = cfg.empty;
+    preview.append(img, empty);
+    const main = document.createElement('div');
+    main.className = 'dfy-pi-stamp-main';
+    const row = document.createElement('div');
+    row.className = 'dfy-pi-stamp-row';
+    const file = document.createElement('input');
+    file.type = 'file'; file.accept = 'image/*'; file.style.display = 'none';
+    const up = document.createElement('button');
+    up.type = 'button'; up.className = 'dfy-pi-seal-upload'; up.textContent = cfg.upload;
+    up.onclick = () => file.click();
+    file.onchange = async () => {
+      const f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      try {
+        const dataUrl = await processSealImageFile(f, kind === 'stamp' ? 700 : 900);
+        await savePiSeal(bar, kind, dataUrl, cfg.name + '已记住，生成 PI 时自动用上');
+      } catch (e) { showToast(bar, '这张图片读不了，换一张'); }
+    };
+    row.append(up, file);
+    if (kind === 'signature') {
+      const draw = document.createElement('button');
+      draw.type = 'button'; draw.textContent = '✍ 手写签名';
+      draw.onclick = () => openSignaturePad(bar);
+      row.appendChild(draw);
+    }
+    const togLab = document.createElement('label');
+    togLab.className = 'dfy-pi-stamp-toggle';
+    const tog = document.createElement('input');
+    tog.type = 'checkbox'; tog.checked = piSealEnabled(kind);
+    tog.onchange = async () => {
+      setPiSealEnabled(kind, tog.checked);
+      await ensurePiData();
+      dfyPiSettings[cfg.onKey] = tog.checked;
+      dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+      paintPiSeals();
+      showToast(bar, tog.checked ? ('生成 PI 时会带' + cfg.name) : ('生成 PI 时不带' + cfg.name + '（图还留着）'));
+    };
+    togLab.append(tog, document.createTextNode(cfg.toggle));
+    const rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'dfy-pi-seal-remove'; rm.textContent = '删除';
+    rm.onclick = async () => {
+      if (!confirm('删除已记住的' + cfg.name + '？')) return;
+      await savePiSeal(bar, kind, '', cfg.name + '已删除');
+    };
+    row.append(togLab, rm);
+    const hint = document.createElement('div');
+    hint.className = 'dfy-pi-stamp-hint'; hint.textContent = cfg.hint;
+    main.append(row, hint);
+    box.append(preview, main);
+    return box;
+  }
   function renderPiItems(bar, items) {
     const box = document.querySelector('#dfy-pi .dfy-pi-items');
     if (!box) return;
@@ -3718,8 +4043,13 @@
     const panel = document.getElementById('dfy-pi');
     if (!panel) return;
     panel.querySelectorAll('[data-dfy-pi]').forEach((el) => { el.value = d[el.dataset.dfyPi] || ''; });
+    if (typeof d.stampEnabled === 'boolean') piStampEnabled = d.stampEnabled;
+    else if (dfyPiSettings && typeof dfyPiSettings.stampEnabled === 'boolean') piStampEnabled = dfyPiSettings.stampEnabled;
+    if (typeof d.signatureEnabled === 'boolean') piSignatureEnabled = d.signatureEnabled;
+    else if (dfyPiSettings && typeof dfyPiSettings.signatureEnabled === 'boolean') piSignatureEnabled = dfyPiSettings.signatureEnabled;
     renderPiItems(document.getElementById('dfy-toolbar'), d.items);
     updatePiSummaryBtn();
+    paintPiSeals();
   }
   // v5.0.7 摘要模板全语种：hello(piNo,date)/unit/freight/total/payment/delivery/close
   const PI_SUMMARY_TEXT = {
@@ -3789,7 +4119,9 @@
       '.totwrap{display:flex;justify-content:flex-end;margin-top:16px}.tot{width:300px;background:#f4f5f7;border-radius:12px;padding:14px 18px;line-height:2}' +
       '.tot .row{display:flex;justify-content:space-between;color:#46525f}.tot .grand{border-top:1px solid #d8dde3;margin-top:6px;padding-top:8px;color:#17202a;font-size:17px;font-weight:800}' +
       '.terms{display:flex;gap:16px;margin-top:18px}.terms .card{line-height:1.75}.kv{display:flex;justify-content:space-between;gap:18px}.kv span{color:#7a8694}.sec{margin-bottom:10px}' +
-      '.sig{margin-top:52px;display:flex;gap:48px}.sig div{flex:1;border-top:1px solid #9aa5b1;padding-top:8px;color:#7a8694;font-size:12px}' +
+      '.sig{margin-top:52px;display:flex;gap:48px}.sig>div{flex:1;border-top:1px solid #9aa5b1;padding-top:8px;color:#7a8694;font-size:12px;position:relative}' +
+      '.sig .seller-sig img.sig-img{position:absolute;left:18px;bottom:14px;max-width:190px;max-height:76px;object-fit:contain;opacity:.96}' +
+      '.sig .seller-sig img.stamp-img{position:absolute;left:52%;bottom:-22px;width:178px;max-height:150px;object-fit:contain;opacity:.92;transform:translateX(-50%) rotate(-4deg)}' +
       '.foot{margin-top:36px;border-top:1px solid #e3e6ea;padding-top:12px;text-align:center;color:#98a2ad;font-size:11px}</style></head><body>' +
       '<div class="top">' +
       '<div class="title"><h1>' + piEsc(PI_LABELS[piLangs(d)[0]].title) + '</h1>' +
@@ -3814,7 +4146,11 @@
       (d.delivery ? '<div class="sec"><b>' + piEsc(piL(d, 'delivery')) + '</b><br>' + piEsc(d.delivery) + '</div>' : '') +
       (d.notes ? '<div class="sec"><b>' + piEsc(piL(d, 'notes')) + '</b><br>' + piEsc(d.notes).replace(/\n/g, '<br>') + '</div>' : '') +
       '</div><div class="card"><div class="label">' + piEsc(piL(d, 'bankDetails', true)) + '</div>' + bank + '</div></div>' +
-      '<div class="sig"><div>' + piEsc(piL(d, 'sellerSig')) + '</div><div>' + piEsc(piL(d, 'buyerSig')) + '</div></div>' +
+      '<div class="sig"' + ((d.stampImage && d.stampEnabled !== false) || (d.signatureImage && d.signatureEnabled !== false) ? ' style="margin-top:150px"' : '') +
+      '><div class="seller-sig">' +
+      (d.signatureImage && d.signatureEnabled !== false ? '<img class="sig-img" src="' + piEsc(d.signatureImage) + '">' : '') +
+      (d.stampImage && d.stampEnabled !== false ? '<img class="stamp-img" src="' + piEsc(d.stampImage) + '">' : '') +
+      piEsc(piL(d, 'sellerSig')) + '</div><div>' + piEsc(piL(d, 'buyerSig')) + '</div></div>' +
       '<div class="foot">' + piEsc([d.sellerCompany, sellerLines.replace(/\n/g, ' · ')].filter(Boolean).join(' · ')) + '</div>' +
       '</body></html>';
   }
@@ -3837,6 +4173,8 @@
     const t = piTotals(d);
     const imgs = [];
     for (const it of d.items || []) imgs.push(await loadImg(it.image));
+    const stampImg = await loadImg(d.stampEnabled === false ? '' : d.stampImage);
+    const sigImg = await loadImg(d.signatureEnabled === false ? '' : d.signatureImage);
     const pages = [];
     let c, ctx, y;
     const font = (size, bold) => {
@@ -4096,15 +4434,34 @@
       y += boxH + 26;
     }
 
-    // ---------- 签字 ----------
-    ensure(118);
-    y += 46;
+    // ---------- 签字（+合同章） ----------
+    ensure(stampImg || sigImg ? 330 : 118);
+    y += stampImg || sigImg ? 208 : 46;
     ctx.strokeStyle = '#9aa5b1'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(M + cardW, y); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(M + cardW + gap, y); ctx.lineTo(W - M, y); ctx.stroke();
     font(20, false); ctx.fillStyle = MUTED;
     ctx.fillText(piL(d, 'sellerSig'), M, y + 12);
     ctx.fillText(piL(d, 'buyerSig'), M + cardW + gap, y + 12);
+    if (sigImg) {
+      // 签字落在卖家签字线上（左半），底边压线
+      const s = Math.min(320 / sigImg.width, 118 / sigImg.height);
+      const w = sigImg.width * s, h = sigImg.height * s;
+      ctx.save(); ctx.globalAlpha = 0.96;
+      ctx.drawImage(sigImg, M + 26, y - h + 8, w, h);
+      ctx.restore();
+    }
+    if (stampImg) {
+      // 合同章盖在卖家签字处右半，微倾斜、压过签字线，像真盖章
+      const s = Math.min(300 / stampImg.width, 216 / stampImg.height);
+      const w = stampImg.width * s, h = stampImg.height * s;
+      const cx = M + cardW * 0.68, cy = y - h / 2 + 34;
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      ctx.translate(cx, cy); ctx.rotate(-4 * Math.PI / 180);
+      ctx.drawImage(stampImg, -w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
 
     // ---------- 页脚（每页） ----------
     pages.forEach((pg, i) => {
@@ -4186,6 +4543,11 @@
     ['sellerCompany', 'sellerPhone', 'sellerWhatsApp', 'sellerEmail', 'sellerAddress',
      'bankBeneficiary', 'bankName', 'bankAccount',
      'bankSwift', 'payment', 'delivery', 'lang', 'summaryLang'].forEach((k) => { dfyPiSettings[k] = d[k] || ''; });
+    // 合同章/签字：开关记为偏好；图只在有图时更新，关掉开关不删图
+    dfyPiSettings.stampEnabled = d.stampEnabled !== false;
+    dfyPiSettings.signatureEnabled = d.signatureEnabled !== false;
+    if (d.stampImage) dfyPiSettings.stampImage = d.stampImage;
+    if (d.signatureImage) dfyPiSettings.signatureImage = d.signatureImage;
     const today = piToday().replace(/-/g, '');
     const m = String(d.piNo || '').match(/-(\d+)$/);
     if (m && String(d.piNo).includes(today)) {
@@ -4194,8 +4556,10 @@
     }
     dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
     const t = piTotals(d);
+    const histData = Object.assign({}, d);
+    delete histData.stampImage; delete histData.signatureImage; // 图存模板，历史只记开关
     const entry = { id: Date.now(), piNo: d.piNo, date: d.date,
-      buyerCompany: d.buyerCompany || d.buyerName || '', total: t.total, data: d };
+      buyerCompany: d.buyerCompany || d.buyerName || '', total: t.total, data: histData };
     const dup = dfyPiHistory.findIndex((h) => h.piNo && h.piNo === d.piNo);
     if (dup >= 0) dfyPiHistory[dup] = entry; else dfyPiHistory.unshift(entry);
     dfyPiHistory = dfyPiHistory.slice(0, 50);
@@ -4329,6 +4693,10 @@
       sec('银行 Bank（自己填，本地保存，不预填）'),
       grid(piField('收款人 Beneficiary', 'bankBeneficiary'), piField('银行 Bank', 'bankName'),
         piField('账号 Account No.', 'bankAccount'), piField('SWIFT', 'bankSwift')),
+      sec('合同章 Contract Stamp（上传一次自动记住）'),
+      piSealField(bar, 'stamp'),
+      sec('卖家签字 Seller Signature（上传或手写，自动记住）'),
+      piSealField(bar, 'signature'),
       sec('备注 Notes'),
       grid(piField('备注', 'notes', { wide: true, area: true, rows: 2 })),
     );
@@ -4384,7 +4752,7 @@
         // v5.0.7 代际守卫：旧版残留监听发现新版接管就自注销，绝不再关新面板
         if (!dfyAlive() || !panel.classList.contains('dfy-show')) return;
         const t = ev.target;
-        if (t && t.closest && (t.closest('#dfy-pi') || t.closest('.dfy-pi-btn') || t.closest('.dfy-pi-lang-menu'))) return;
+        if (t && t.closest && (t.closest('#dfy-pi') || t.closest('.dfy-pi-btn') || t.closest('.dfy-pi-lang-menu') || t.closest('.dfy-sig-pad-mask'))) return;
         togglePiPanel(bar, false);
       };
       document.addEventListener('pointerdown', onPiDown, true);
@@ -4417,6 +4785,7 @@
           items: [{ model: '', spec: '', size: '', qty: '', price: '', image: '' }],
         }));
       }
+      paintPiSeals();
       positionPiPanel();
     }
   }
