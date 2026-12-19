@@ -1,5 +1,5 @@
 {
   "_说明": "自动更新配置。manifest_url 已配好 jsDelivr 镜像固定地址（raw.githubusercontent 在国内会 SSL 超时，别改回 raw），不用再动。extension_dir 一般不用填（默认找 helper 同级的 extension 文件夹），找不到时填 extension 文件夹的完整路径。",
-  "manifest_url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@main/version.json",
+  "manifest_url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@main/update.json",
   "extension_dir": ""
 }

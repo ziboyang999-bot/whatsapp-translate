@@ -217,6 +217,9 @@ def load_update_config():
     # 旧配置是 raw 地址时自动迁移到 jsDelivr（原地址仍作回退候选）
     if "raw.githubusercontent.com" in url and _mirror_url(url):
         url = _mirror_url(url)
+    # 本仓库清单改名 update.json：version.json 的 jsDelivr @main 缓存可能长达12小时不刷新
+    if "ziboyang999-bot/whatsapp-translate" in url and url.endswith("/version.json"):
+        url = url[:-len("version.json")] + "update.json"
     return {"manifest_url": url,
             "extension_dir": str(cfg.get("extension_dir") or "").strip()}
 
