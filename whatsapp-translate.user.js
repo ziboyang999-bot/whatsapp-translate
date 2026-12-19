@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.0.3
+// @version      5.0.4
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,9 @@
 
 
 
-// WhatsApp 翻译助手 v5.0.3（大肥鱼）
+// WhatsApp 翻译助手 v5.0.4（大肥鱼）
+// v5.0.4：PI 生成语言改自定义深色下拉（原生 select 展开选项白底白字看不见），
+// 顶部与底部两个选择器全选项深底白字/浅底黑字可读，选中打勾，菜单不被面板裁掉。
 // v5.0.3：PI 底部改两行固定布局，生成语言选择紧挨「生成 PI PDF」且始终可见，
 // 不再被同排按钮挤到换行/面板外。
 // v5.0.2：自动查更新一周一次（手动随时可查）；按钮永不自动显示「更新 vX」，
@@ -90,7 +92,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.3';
+  const DFY_VERSION = '5.0.4';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -748,6 +750,48 @@
     border:none; background:transparent;
     font-size:12px; font-weight:600; cursor:pointer;
   }
+  /* v5.0.4 PI 生成语言自定义下拉：原生 select 选项在深色下白底白字看不见，改深色菜单 */
+  #dfy-pi .dfy-pi-lang-dd{ position:relative; flex:1; min-width:0; width:100%; }
+  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-dd{ width:auto; }
+  #dfy-pi .dfy-pi-lang-trigger{
+    appearance:none; box-sizing:border-box; width:100%; display:flex; align-items:center; gap:6px;
+    border:1px solid var(--dfy-p-line); background:var(--dfy-p-input); color:var(--dfy-p-text);
+    border-radius:10px; padding:7px 10px; font-size:12.5px; font-family:inherit; cursor:pointer;
+    text-align:left; outline:none; transition:border-color .18s ease, background .18s ease;
+  }
+  #dfy-pi .dfy-pi-lang-trigger:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-pi .dfy-pi-lang-trigger:focus-visible{ border-color:var(--dfy-p-focus); }
+  #dfy-pi .dfy-pi-lang-trigger .dfy-pi-lang-cur{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #dfy-pi .dfy-pi-lang-trigger .dfy-pi-lang-caret{ flex:none; font-size:9px; opacity:.65; transition:transform .2s ease; }
+  #dfy-pi .dfy-pi-lang-dd.dfy-open .dfy-pi-lang-caret{ transform:rotate(180deg); }
+  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-trigger{
+    padding:5px 10px; border:none; border-radius:999px; background:transparent;
+    font-size:12px; font-weight:600;
+  }
+  #dfy-pi .dfy-pi-lang-menu{
+    position:fixed; z-index:10002; display:none; box-sizing:border-box; padding:6px;
+    border-radius:14px; background:#1c1c1f; color:#ffffff;
+    border:1px solid rgba(255,255,255,.24);
+    box-shadow:0 18px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.22);
+    animation:dfyGlassIn .16s ease;
+  }
+  #dfy-pi[data-dfy-theme="light"] .dfy-pi-lang-menu{
+    background:#ffffff; color:#111113; border-color:rgba(0,0,0,.16);
+    box-shadow:0 18px 50px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.95);
+  }
+  #dfy-pi .dfy-pi-lang-dd.dfy-open .dfy-pi-lang-menu{ display:block; }
+  #dfy-pi .dfy-pi-lang-opt{
+    appearance:none; display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box;
+    border:none; background:transparent; color:inherit; cursor:pointer; text-align:left;
+    padding:9px 10px; border-radius:10px; font-size:12.5px; font-family:inherit; white-space:nowrap;
+    transition:background .15s ease;
+  }
+  #dfy-pi .dfy-pi-lang-opt:hover{ background:rgba(127,127,127,.28); }
+  #dfy-pi .dfy-pi-lang-opt.dfy-active{ background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text); font-weight:600; }
+  #dfy-pi .dfy-pi-lang-opt .dfy-pi-lang-check{ flex:none; width:14px; text-align:center; font-size:11px; }
+  #dfy-pi .dfy-pi-actions .dfy-pi-lang-opt{ padding:9px 10px; border-radius:10px; font-weight:400; }
+  #dfy-pi .dfy-pi-actions .dfy-pi-lang-opt.dfy-active{ font-weight:600; }
+  #dfy-pi .dfy-pi-actions .dfy-pi-lang-trigger{ padding:5px 10px; }
   #dfy-pi .dfy-pi-history{ display:none; overflow-y:auto; padding:2px 14px 13px; }
   #dfy-pi.dfy-pi-hist .dfy-pi-scroll,#dfy-pi.dfy-pi-hist .dfy-pi-actions{ display:none; }
   #dfy-pi.dfy-pi-hist .dfy-pi-history{ display:block; }
@@ -3351,23 +3395,87 @@
     ['en-ru', 'English + Русский · 英俄双语', '英俄 EN+RU'], ['zh-en', '中文 + English · 中英双语', '中英 ZH+EN'],
     ['zh-ru', '中文 + Русский · 中俄双语', '中俄 ZH+RU']];
   function piLangSelect(short) {
-    const sel = document.createElement('select');
-    sel.dataset.dfyPi = 'lang';
-    sel.title = '生成语言（PDF/打印/摘要，自动记住）';
-    PI_LANG_OPTIONS.forEach(([v, t, s]) => {
-      const o = document.createElement('option');
-      o.value = v; o.textContent = short ? s : t; sel.appendChild(o);
-    });
-    sel.value = 'en-ru';
-    sel.onchange = async () => {
-      // 顶部选择与「生成 PI PDF」旁的快捷选择双向同步
-      document.querySelectorAll('#dfy-pi [data-dfy-pi="lang"]').forEach((el) => { el.value = sel.value; });
-      updatePiSummaryBtn();
-      await ensurePiData();
-      dfyPiSettings.lang = sel.value;
-      dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+    // v5.0.4 自定义下拉（原生 select 展开选项白底白字看不见）；对外仍是 .value 读写，
+    // collectPi/fillPiForm/双向同步逻辑不变。菜单 fixed 定位不被面板 overflow 裁掉。
+    const wrap = document.createElement('div');
+    wrap.className = 'dfy-pi-lang-dd';
+    wrap.dataset.dfyPi = 'lang';
+    wrap.title = '生成语言（PDF/打印/摘要，自动记住）';
+    const trigger = document.createElement('button');
+    trigger.type = 'button'; trigger.className = 'dfy-pi-lang-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    const cur = document.createElement('span'); cur.className = 'dfy-pi-lang-cur';
+    const caret = document.createElement('span'); caret.className = 'dfy-pi-lang-caret'; caret.textContent = '▾';
+    trigger.append(cur, caret);
+    const menu = document.createElement('div');
+    menu.className = 'dfy-pi-lang-menu'; menu.setAttribute('role', 'listbox');
+    let value = 'en-ru';
+    const paint = () => {
+      const opt = PI_LANG_OPTIONS.find(([v]) => v === value) || PI_LANG_OPTIONS[2];
+      cur.textContent = short ? opt[2] : opt[1];
+      menu.querySelectorAll('.dfy-pi-lang-opt').forEach((o) => {
+        const on = o.dataset.lang === value;
+        o.classList.toggle('dfy-active', on);
+        o.setAttribute('aria-selected', String(on));
+        o.querySelector('.dfy-pi-lang-check').textContent = on ? '✓' : '';
+      });
     };
-    return sel;
+    const close = () => { wrap.classList.remove('dfy-open'); trigger.setAttribute('aria-expanded', 'false'); };
+    const place = () => {
+      const r = trigger.getBoundingClientRect();
+      const w = Math.max(r.width, short ? 190 : 250);
+      menu.style.width = w + 'px';
+      menu.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - w - 6))) + 'px';
+      const mh = menu.offsetHeight || 220;
+      // 下方放不下就向上展开（底部快捷选择在面板最底，必须向上）
+      menu.style.top = Math.round(r.bottom + 6 + mh <= window.innerHeight - 6 ? r.bottom + 6 : Math.max(6, r.top - mh - 6)) + 'px';
+    };
+    PI_LANG_OPTIONS.forEach(([v, t, s]) => {
+      const o = document.createElement('button');
+      o.type = 'button'; o.className = 'dfy-pi-lang-opt'; o.dataset.lang = v;
+      o.setAttribute('role', 'option');
+      const check = document.createElement('span'); check.className = 'dfy-pi-lang-check';
+      const txt = document.createElement('span'); txt.textContent = short ? s : t;
+      o.append(check, txt);
+      o.onclick = async (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        value = v; paint(); close();
+        // 顶部选择与「生成 PI PDF」旁的快捷选择双向同步
+        document.querySelectorAll('#dfy-pi [data-dfy-pi="lang"]').forEach((el) => { el.value = value; });
+        updatePiSummaryBtn();
+        await ensurePiData();
+        dfyPiSettings.lang = value;
+        dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+      };
+      menu.appendChild(o);
+    });
+    trigger.onclick = (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const open = !wrap.classList.contains('dfy-open');
+      document.querySelectorAll('#dfy-pi .dfy-pi-lang-dd.dfy-open').forEach((el) => el.classList.remove('dfy-open'));
+      if (open) { wrap.classList.add('dfy-open'); trigger.setAttribute('aria-expanded', 'true'); place(); }
+      else close();
+    };
+    const onDoc = (ev) => {
+      if (!wrap.isConnected) { document.removeEventListener('pointerdown', onDoc, true); return; }
+      if (ev.target && ev.target.closest && ev.target.closest('.dfy-pi-lang-dd') === wrap) return;
+      close();
+    };
+    document.addEventListener('pointerdown', onDoc, true);
+    const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey, true);
+    if (typeof dfyOnDispose === 'function') dfyOnDispose(() => {
+      document.removeEventListener('pointerdown', onDoc, true);
+      document.removeEventListener('keydown', onKey, true);
+    });
+    wrap.append(trigger, menu);
+    Object.defineProperty(wrap, 'value', {
+      get: () => value,
+      set: (v) => { value = PI_LANG_OPTIONS.some(([x]) => x === v) ? v : 'en-ru'; paint(); },
+    });
+    paint();
+    return wrap;
   }
   function piLangField() {
     const lab = document.createElement('label');
