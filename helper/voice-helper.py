@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""本地语音转写助手：POST /transcribe (audio body) -> {text, lang}
+用 faster-whisper 本地转写（v3.4：int8+beam1+VAD+门外贸俄文提示词，启动预加载）。
+模型按电脑核数自适应：>=8核用 small（更准），核少用 base（更快，提示词已大幅改善准确率）；
+环境变量 DFY_WHISPER_MODEL=small/base 可强制指定。音频不出本机。需 ffmpeg 转 16kHz mono。
+启动: ~/workspace/.venv-transcribe/bin/python voice-helper.py
+"""
+import json, subprocess, tempfile, os, wave, time, hashlib, sys, re, io, shutil, zipfile
+import urllib.request, urllib.parse
+from datetime import datetime
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+
+VERSION = "3.8.0"
+_CPU = os.cpu_count() or 4
+# 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
+MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
+# 门外贸俄文提示词：帮模型认准行业词/数字/地名，减少同音误转（语言仍自动检测，英/乌兹别克语音不受限）
+# 实测短提示词比长提示词又快又准（长提示词每段都要多解码）
+INITIAL_PROMPT = os.environ.get("DFY_WHISPER_PROMPT",
+    "Двери стальные входные, турецкий замок, цена за штуку в долларах, количество, "
+    "железнодорожная доставка, таможня, оплата, предоплата, завод в Китае, каталог, Алматы, Ташкент.")
+_model = None
+_model_lock = threading.Lock()
+_model_ready = False
+_model_error = ""
+_cache = OrderedDict()  # sha256(audio) -> {text, lang}，同条语音不重复转写
+_cache_lock = threading.Lock()
+_CACHE_MAX = 200
+def _patch_av():
+    # PyAV>=19 removed metadata_errors kwarg that faster-whisper 1.2.1 passes to av.open()
+    try:
+        import av
+        if not getattr(av.open, "_dfy_patched", False):
+            _orig = av.open
+            def _open(*a, **kw):
+                kw.pop("metadata_errors", None)
+                return _orig(*a, **kw)
+            _open._dfy_patched = True
+            av.open = _open
+    except Exception:
+        pass
+
+def model():
+    global _model, _model_ready, _model_error
+    with _model_lock:
+        if _model is None:
+            _patch_av()
+            from faster_whisper import WhisperModel
+            last = None
+            for attempt in range(3):  # model download can fail transiently
+                try:
+                    # 并行度按模型分：base 轻量3并行；small 重，2并行+每worker多线程，
+                    # 避免多条抢CPU互相拖慢（实测 small 3并行比顺序还慢）
+                    if MODEL_NAME == "base":
+                        threads, workers = 2, 3
+                    else:
+                        threads, workers = max(4, _CPU // 2), 2
+                    _model = WhisperModel(MODEL_NAME, device="cpu", compute_type="int8",
+                                          cpu_threads=threads, num_workers=workers)
+                    break
+                except Exception as e:
+                    last = e
+                    print(f"model load failed (attempt {attempt+1}/3): {e}", flush=True)
+                    time.sleep(3 * (attempt + 1))
+            if _model is None:
+                _model_error = str(last)
+                raise last
+            _model_ready = True
+            _model_error = ""
+    return _model
+
+def _preload():
+    t0 = time.time()
+    try:
+        model()
+        # 预热一次推理，首条语音不用等图优化
+        import numpy as np
+        list(_model.transcribe(np.zeros(16000, dtype=np.float32), beam_size=1)[0])
+        print(f"model {MODEL_NAME} ready in {time.time()-t0:.1f}s", flush=True)
+    except Exception as e:
+        print(f"model preload failed: {e}", flush=True)
+
+def wav_to_array(path):
+    # Bypass faster-whisper decode_audio/av.open entirely: we already made 16k mono wav via ffmpeg
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        frames = w.readframes(w.getnframes())
+        width, ch = w.getsampwidth(), w.getnchannels()
+    if width == 2:
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    elif width == 4:
+        audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        audio = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128) / 128.0
+    if ch > 1:
+        audio = audio.reshape(-1, ch).mean(axis=1)
+    # 峰值归一化（便宜）：语音录得小声时放大到接近满幅，转写更准；已够响不动
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if 0.01 < peak < 0.7:
+        audio = audio * (0.95 / peak)
+    return np.ascontiguousarray(audio, dtype=np.float32)
+
+# ---------- v3.8 自动更新 ----------
+# 原理：读同目录 update-source.json 里的 manifest_url（一个固定网址的 version.json）。
+# version.json 两种模式：files 逐文件清单（每项 path/url/sha256，GitHub raw 托管用，
+# 逐个下载校验）或旧 zip_url 整包模式；有新版就下载、备份旧文件、覆盖 extension/helper。
+# 没有固定网址就无法自动更新（临时下载链接会过期），manifest_url 留空时本功能关闭、不报错。
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(BASE_DIR, "update-source.json")
+_update_cache = {"at": 0, "data": None}
+_update_lock = threading.Lock()
+
+class UpdateError(Exception):
+    pass
+
+def _ver_tuple(v):
+    parts = []
+    for x in str(v or "").strip().lstrip("vV").split("."):
+        m = re.match(r"\d+", x)
+        parts.append(int(m.group()) if m else 0)
+    return tuple(parts) or (0,)
+
+def load_update_config():
+    cfg = {}
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except Exception:
+        cfg = {}
+    url = os.environ.get("DFY_UPDATE_MANIFEST_URL") or cfg.get("manifest_url") or ""
+    return {"manifest_url": str(url).strip(),
+            "extension_dir": str(cfg.get("extension_dir") or "").strip()}
+
+def find_extension_dir(cfg=None):
+    cfg = cfg or load_update_config()
+    cands = []
+    if cfg.get("extension_dir"):
+        d = cfg["extension_dir"]
+        cands.append(d if os.path.isabs(d) else os.path.join(BASE_DIR, d))
+    cands += [os.path.join(os.path.dirname(BASE_DIR), "extension"),
+              os.path.join(BASE_DIR, "extension")]
+    for d in cands:
+        d = os.path.normpath(d)
+        if os.path.isfile(os.path.join(d, "manifest.json")):
+            return d
+    return os.path.normpath(cands[0]) if cands else None
+
+def current_extension_version(ext_dir=None):
+    ext_dir = ext_dir or find_extension_dir()
+    try:
+        with open(os.path.join(ext_dir, "manifest.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("version") or VERSION)
+    except Exception:
+        return VERSION
+
+def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
+    if os.path.isfile(url):  # 本地路径（测试/内网共享）
+        with open(url, "rb") as f:
+            data = f.read(max_bytes + 1)
+    else:
+        if not re.match(r"^(https?|file)://", url):
+            raise UpdateError("更新地址不是 http(s) 网址：" + url[:80])
+        req = urllib.request.Request(url, headers={"User-Agent": "dfy-voice-helper/" + VERSION})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise UpdateError("下载文件过大，已中止")
+    return data
+
+def check_update(force=False):
+    """返回 {configured, current, latest, update_available, notes, error}，结果缓存10分钟。"""
+    now = time.time()
+    if not force and _update_cache["data"] is not None and now - _update_cache["at"] < 600:
+        return _update_cache["data"]
+    cfg = load_update_config()
+    cur = current_extension_version()
+    out = {"configured": bool(cfg["manifest_url"]), "current": cur, "latest": None,
+           "update_available": False, "notes": "", "error": ""}
+    if cfg["manifest_url"]:
+        try:
+            man = json.loads(_fetch_bytes(cfg["manifest_url"], timeout=15).decode("utf-8"))
+            latest = str(man.get("version") or "")
+            if not latest or not (man.get("files") or man.get("zip_url")):
+                raise UpdateError("version.json 缺 version 或 files/zip_url")
+            out.update(latest=latest, notes=str(man.get("notes") or ""),
+                       update_available=_ver_tuple(latest) > _ver_tuple(cur),
+                       _manifest=man)
+        except Exception as e:
+            out["error"] = str(e)[:200]
+    _update_cache.update(at=now, data=out)
+    return out
+
+_ALLOWED_TOP = {"extension", "helper", "README.md", "whatsapp-translate.user.js", "version.json"}
+
+def _safe_path(n):
+    n2 = str(n or "").replace("\\", "/").strip("/")
+    parts = n2.split("/")
+    if not n2 or n2.startswith("/") or ".." in parts or parts[0] not in _ALLOWED_TOP:
+        raise UpdateError("更新清单里有不允许的路径：" + n2[:80])
+    return n2
+
+def _safe_members(zf):
+    return [_safe_path(n) for n in zf.namelist() if not n.replace("\\", "/").endswith("/")]
+
+def _stage_update(man, manifest_url, td):
+    """把新版文件下载/解包到临时目录 td，全部校验通过才返回 (names, new_ver)。
+    files 逐文件模式优先（GitHub raw 托管）；无 files 时走旧 zip_url 整包模式。"""
+    files = man.get("files")
+    if files:
+        if not isinstance(files, list) or not files:
+            raise UpdateError("version.json 的 files 不是有效清单")
+        names = []
+        for item in files:
+            if not isinstance(item, dict):
+                raise UpdateError("version.json 的 files 项格式不对")
+            n = _safe_path(item.get("path"))
+            if n in names:
+                raise UpdateError("version.json 的 files 有重复路径：" + n)
+            url = urllib.parse.urljoin(manifest_url, str(item.get("url") or ""))
+            if not item.get("url"):
+                raise UpdateError("version.json 的 files 缺 url：" + n)
+            data = _fetch_bytes(url, timeout=60, max_bytes=10 * 1024 * 1024)
+            want = str(item.get("sha256") or "").strip().lower()
+            if not want or hashlib.sha256(data).hexdigest() != want:
+                raise UpdateError("文件校验失败（sha256 对不上），未覆盖任何文件：" + n)
+            dst = os.path.join(td, *n.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(data)
+            names.append(n)
+    else:
+        zip_url = urllib.parse.urljoin(manifest_url, str(man["zip_url"]))
+        data = _fetch_bytes(zip_url, timeout=120)
+        want_sha = str(man.get("sha256") or "").strip().lower()
+        if want_sha and hashlib.sha256(data).hexdigest() != want_sha:
+            raise UpdateError("更新包校验失败（sha256 对不上），未覆盖任何文件")
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except Exception:
+            raise UpdateError("下载到的不是有效的 zip 包")
+        names = _safe_members(zf)
+        zf.extractall(td)
+    if "extension/manifest.json" not in names:
+        raise UpdateError("更新清单里没有 extension/manifest.json")
+    with open(os.path.join(td, "extension", "manifest.json"), encoding="utf-8") as f:
+        new_ver = str(json.load(f).get("version") or "")
+    return names, new_ver
+
+def apply_update():
+    """下载最新版（逐文件或 zip），备份后覆盖 extension/helper。失败抛 UpdateError。"""
+    with _update_lock:
+        cfg = load_update_config()
+        if not cfg["manifest_url"]:
+            raise UpdateError("还没配置更新网址（helper/update-source.json 的 manifest_url 为空）")
+        info = check_update(force=True)
+        if info["error"]:
+            raise UpdateError("查更新失败：" + info["error"])
+        if not info["update_available"]:
+            return {"ok": True, "updated": False, "current": info["current"],
+                    "latest": info["latest"], "message": "已经是最新版"}
+        man = info["_manifest"]
+        ext_dir = find_extension_dir(cfg)
+        if not ext_dir or not os.path.isfile(os.path.join(ext_dir, "manifest.json")):
+            raise UpdateError("找不到 extension 文件夹（可在 update-source.json 里填 extension_dir）")
+        parent = os.path.dirname(ext_dir)
+        with tempfile.TemporaryDirectory() as td:
+            names, new_ver = _stage_update(man, cfg["manifest_url"], td)
+            if _ver_tuple(new_ver) <= _ver_tuple(info["current"]):
+                raise UpdateError(f"更新包版本 {new_ver} 不比当前 {info['current']} 新，未覆盖")
+            # 先备份旧版，出问题能手动拷回来
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = os.path.join(parent, f"backup-v{info['current']}-{stamp}")
+            n = 1
+            while os.path.exists(backup):  # 同一秒重试更新时别撞已有备份
+                n += 1
+                backup = os.path.join(parent, f"backup-v{info['current']}-{stamp}-{n}")
+            os.makedirs(backup)
+            shutil.copytree(ext_dir, os.path.join(backup, "extension"),
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            if os.path.isdir(BASE_DIR):
+                shutil.copytree(BASE_DIR, os.path.join(backup, "helper"),
+                                ignore=shutil.ignore_patterns("__pycache__"))
+            helper_updated = False
+            for n in names:
+                src = os.path.join(td, *n.split("/"))
+                if n.startswith("extension/"):
+                    dst = os.path.join(ext_dir, *n.split("/")[1:])
+                elif n.startswith("helper/"):
+                    dst = os.path.join(BASE_DIR, *n.split("/")[1:])
+                    # 用户自己的更新网址配置不能被新包的模板冲掉
+                    if os.path.basename(dst) == "update-source.json" and os.path.isfile(dst):
+                        continue
+                    try:
+                        if open(src, "rb").read() != open(dst, "rb").read():
+                            helper_updated = True
+                    except Exception:
+                        helper_updated = True
+                else:
+                    dst = os.path.join(parent, n)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+        _update_cache.update(at=0, data=None)
+        print(f"updated {info['current']} -> {new_ver}, backup: {backup}", flush=True)
+        return {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
+                "backup": backup, "helper_updated": helper_updated,
+                "message": f"已更新到 v{new_ver}"}
+
+def _public_update(info):
+    return {k: v for k, v in info.items() if not k.startswith("_")}
+
+
+class H(BaseHTTPRequestHandler):
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Max-Age", "86400")
+        # Chrome 私有网络访问：https 页面调 127.0.0.1 需此头，否则预检被拦
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+    def _json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code); self._cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8"); self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/version", "/update/check"):
+            force = "force=1" in self.path
+            info = check_update(force=force)
+            self._json(200, {"ok": True, "service": "dfy-voice-helper", "version": VERSION,
+                             "extension_version": current_extension_version(),
+                             "update": _public_update(info)})
+            return
+        if path == "/health":
+            body = json.dumps({"ok": True, "service": "dfy-voice-helper", "version": VERSION,
+                               "model": MODEL_NAME, "model_ready": _model_ready,
+                               "model_error": _model_error, "cached": len(_cache)}).encode()
+            self.send_response(200); self._cors()
+            self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404); self._cors(); self.end_headers()
+    def do_OPTIONS(self):
+        self.send_response(204); self._cors(); self.end_headers()
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path == "/update/apply":
+            # 只接受扩展/WhatsApp 页面/本地脚本触发，挡掉其它网站借浏览器乱调
+            origin = self.headers.get("Origin") or ""
+            if origin and not (origin.startswith("chrome-extension://")
+                               or origin == "https://web.whatsapp.com"):
+                self._json(403, {"ok": False, "error": "来源不允许"}); return
+            self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+            try:
+                self._json(200, apply_update())
+            except UpdateError as e:
+                self._json(400, {"ok": False, "error": str(e)})
+            except Exception as e:
+                self._json(500, {"ok": False, "error": "更新失败：" + str(e)[:200]})
+            return
+        if path != "/transcribe":
+            self.send_response(404); self._cors(); self.end_headers(); return
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        key = hashlib.sha256(data).hexdigest()
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit: _cache.move_to_end(key)
+        if hit:
+            body = json.dumps({**hit, "cached": True, "ms": 0}).encode()
+            self.send_response(200); self._cors()
+            self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(body); return
+        t0 = time.time()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                src, wav = os.path.join(d, "a.in"), os.path.join(d, "a.wav")
+                open(src, "wb").write(data)
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src,
+                                "-ar", "16000", "-ac", "1", wav], check=True)
+                segs, info = model().transcribe(
+                    wav_to_array(wav), beam_size=1, best_of=1, temperature=0,
+                    language=None,  # 自动检测（俄/英/乌兹别克都行），提示词只做行业词引导
+                    initial_prompt=INITIAL_PROMPT,
+                    vad_filter=True,
+                    vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 200},
+                    condition_on_previous_text=False, without_timestamps=True)
+                text = "".join(s.text for s in segs).strip()
+            result = {"text": text, "lang": info.language}
+            with _cache_lock:
+                _cache[key] = result
+                while len(_cache) > _CACHE_MAX: _cache.popitem(last=False)
+            ms = int((time.time() - t0) * 1000)
+            print(f"transcribe {len(data)//1024}KB -> {ms}ms", flush=True)
+            body = json.dumps({**result, "cached": False, "ms": ms}).encode()
+            self.send_response(200); self._cors()
+            self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(body)
+        except Exception as e:
+            self.send_response(500); self._cors()
+            self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(json.dumps({"error": str(e)}).encode())
+    def log_message(self, *a):
+        pass
+
+def _cli_update(check_only=False):
+    info = check_update(force=True)
+    if not info["configured"]:
+        print("还没配置更新网址：请在 helper/update-source.json 里填 manifest_url（固定网址的 version.json）。")
+        return 2
+    if info["error"]:
+        print("查更新失败：" + info["error"]); return 1
+    print(f"当前版本 v{info['current']}，最新版本 v{info['latest']}")
+    if info.get("notes"):
+        print("更新说明：" + info["notes"])
+    if not info["update_available"]:
+        print("已经是最新版，不用更新。"); return 0
+    if check_only:
+        print("有新版。双击「更新扩展.bat」或在 WhatsApp 工具栏点「更新」即可。"); return 0
+    try:
+        r = apply_update()
+    except UpdateError as e:
+        print("更新失败：" + str(e)); return 1
+    print(r.get("message", "更新完成") + f"（旧版备份在 {r.get('backup','')}）")
+    print("下一步：关掉旧的语音助手黑窗口，重新双击「启动语音助手.bat」；"
+          "Chrome 扩展页点一次刷新，或刷新 WhatsApp 页面。")
+    return 0
+
+if __name__ == "__main__":
+    if "--check-update" in sys.argv:
+        sys.exit(_cli_update(check_only=True))
+    if "--update" in sys.argv:
+        sys.exit(_cli_update())
+    print("voice helper on http://127.0.0.1:8765  (keep this window open)")
+    print(f"preloading model {MODEL_NAME} in background (first run downloads it)...", flush=True)
+    threading.Thread(target=_preload, daemon=True).start()
+    ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()  # 多线程：转写/下模型时 /health 不被堵
