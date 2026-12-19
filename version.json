@@ -1,0 +1,46 @@
+{
+  "version": "3.8.0",
+  "notes": "自动更新：有新版工具栏出更新按钮，点一下自动下载覆盖（旧版备份）",
+  "files": [
+    {
+      "path": "extension/background.js",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/extension/background.js",
+      "sha256": "13e069dc2123121abac0ad10708ceae2d22d9c164659224bc589669a76bd3e26"
+    },
+    {
+      "path": "extension/content.js",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/extension/content.js",
+      "sha256": "aea4d7cd0acb29912554b11901dc5938d5dc0fd9eef24e704ea176de479aaf2d"
+    },
+    {
+      "path": "extension/manifest.json",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/extension/manifest.json",
+      "sha256": "e8556eb739972b00ecf8fdbbda3fc8df16d60e001f851d46e40eefa27f3252af"
+    },
+    {
+      "path": "extension/page-hook.js",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/extension/page-hook.js",
+      "sha256": "cdcf09747ab7af327265844ffeaa654f6dcce6049d465bd6a308dc9ef014da4e"
+    },
+    {
+      "path": "helper/update-source.json",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/helper/update-source.json",
+      "sha256": "fa44d8c8a429fe905beda1fe041ddaa6d6f9aa79843ba79b1ac5a952f992b5ed"
+    },
+    {
+      "path": "helper/voice-helper.py",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/helper/voice-helper.py",
+      "sha256": "b14d6f7beea8d08669119bcb5df0ab4b788a5b159ff7d6b6ba71492ee47214fe"
+    },
+    {
+      "path": "helper/启动语音助手.bat",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/helper/%E5%90%AF%E5%8A%A8%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat",
+      "sha256": "2d02bf909b4f97e47fd740fcda5b52cc4813b778090aed637240ca96c782d52e"
+    },
+    {
+      "path": "helper/更新扩展.bat",
+      "url": "https://raw.githubusercontent.com/ziboyang999-bot/whatsapp-translate/main/helper/%E6%9B%B4%E6%96%B0%E6%89%A9%E5%B1%95.bat",
+      "sha256": "ed54fd7d8e9d5215c63359caf0ffc67475a1ef775ae2814ba92674c940c2a0bb"
+    }
+  ]
+}
