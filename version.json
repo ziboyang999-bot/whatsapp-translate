@@ -1,55 +1,55 @@
 {
-  "version": "4.3.2",
-  "notes": "v4.3.2 点更新立即显示进度卡:去确认框,卡片不透明最高层,本地进度兜底旧助手也显示百分比",
+  "version": "4.4.0",
+  "notes": "v4.4.0 实时玻璃折射:SVG位移边缘折射+RGB色散+指针镜面光,去磨砂塑料感,滑杆越透折射越强模糊越小",
   "files": [
     {
       "path": "extension/background.js",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/extension/background.js",
-      "sha256": "7f5ba2835db5f4ba68b928073a3f923fcf68ca9a4855421a1f99ea8ca855e17d"
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/extension/background.js",
+      "sha256": "f1d5c2b094d5082790e0731e4156644d93883dd7fe3803e1fd586affa5f87c2a"
     },
     {
       "path": "extension/content.js",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/extension/content.js",
-      "sha256": "a35291e23224e9e446837f67a713ddf76476143cd06f59a6abd36ae9647412df"
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/extension/content.js",
+      "sha256": "6533d875be2c1efae8fdc922c08cf7472b14556f0ce92ac646cf2ee9e05be355"
     },
     {
       "path": "extension/manifest.json",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/extension/manifest.json",
-      "sha256": "c66c293118a4580e4234c7a55a0aaea088d70a41d0b1977449bc7a05df66917f"
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/extension/manifest.json",
+      "sha256": "82d6b2e2fd4e865773a68fa4f1ff60ce2253a940fcc943baba507c9c87d11762"
     },
     {
       "path": "extension/page-hook.js",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/extension/page-hook.js",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/extension/page-hook.js",
       "sha256": "cdcf09747ab7af327265844ffeaa654f6dcce6049d465bd6a308dc9ef014da4e"
     },
     {
       "path": "helper/update-source.json",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/update-source.json",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/update-source.json",
       "sha256": "f3af4963084411c1bc6571334bea0632147986be88db026c4735ecd946d5ee9b"
     },
     {
       "path": "helper/voice-helper.py",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/voice-helper.py",
-      "sha256": "3459897e735708499914f2a73700e2a146be66c0f6c1b8ec00f0d7c4a1e35ecf"
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/voice-helper.py",
+      "sha256": "a0ea2508fd3f1c3799c6de8923c82d011145543e246cb729759ceae8f1c3a0fd"
     },
     {
       "path": "helper/停止语音助手.bat",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/%E5%81%9C%E6%AD%A2%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/%E5%81%9C%E6%AD%A2%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
       "sha256": "aa372aaa5cacbe7c75479f1947d306f5da23fd4e5095e8e3a0ece8b7beb73b65"
     },
     {
       "path": "helper/启动语音助手.bat",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/%E5%90%AF%E5%8A%A8%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/%E5%90%AF%E5%8A%A8%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
       "sha256": "fe61c7458c7f049864074b51b768d8b6eb63f1676f0dec7710cf9c8e46eb9dd0"
     },
     {
       "path": "helper/更新扩展.bat",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/%E6%9B%B4%E6%96%B0%E6%89%A9%E5%B1%95.bat.txt",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/%E6%9B%B4%E6%96%B0%E6%89%A9%E5%B1%95.bat.txt",
       "sha256": "ed54fd7d8e9d5215c63359caf0ffc67475a1ef775ae2814ba92674c940c2a0bb"
     },
     {
       "path": "helper/语音助手状态.bat",
-      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@78d9af3fbcecd8ae5a5fb415bdd01b30c8e25ac0/helper/%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B%E7%8A%B6%E6%80%81.bat.txt",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@eb37c285b9189925c4379425f3ad4cdf323dfade/helper/%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B%E7%8A%B6%E6%80%81.bat.txt",
       "sha256": "3defece153bbf5fb0fea559fba7e02cd7e3c0bbe11cecede5afe6234ce8acb71"
     }
   ]
