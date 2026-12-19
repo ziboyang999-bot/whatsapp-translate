@@ -1,5 +1,5 @@
-// WhatsApp 翻译助手 v4.9.4（大肥鱼）
-// v4.9.4：高级液态玻璃真通透（tint alpha 大幅下调、blur 收细、饱和适中，
+// WhatsApp 翻译助手 v4.9.5（大肥鱼）
+// v4.9.5：参考图级清透液态玻璃（背景透出、指针漫射光最强向外衰减，
 // 内容透出）；悬停漫反射光（大范围低亮多段衰减，无光斑热点）；无白边、
 // 无固定光、无彩虹（单通道低强度折射不变）；主按钮改半透玻璃非实心白。
 // v4.9.3：去掉固定环境光晕（左右绿/蓝漫溢+彩色外发光+表面 tint 全撤，
@@ -60,7 +60,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.4';
+  const DFY_VERSION = '4.9.5';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1645,6 +1645,76 @@
   #dfy-toolbar button:not(.dfy-lang-opt):active{
     filter:brightness(1.06);
     box-shadow:inset 0 0 22px rgba(255,255,255,.14) !important;
+  }
+
+  /* ===== v4.9.5 参考图级清透液态玻璃 + 指针漫射光 =====
+     对照参考：背景图案清晰透出（tint 极薄、blur 轻），玻璃只有
+     顶部镜面 sheen 与底部微暗；沉浸光是漫射面——指针处最强、
+     向四周多段平滑衰减（核心层+中层+宽层叠加），移开熄灭。
+     无白边、无固定光、无彩虹；PI/话术实色可读不变。 */
+  #dfy-toolbar{
+    -webkit-backdrop-filter:blur(var(--dfy-blur,7px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.08)) !important;
+    backdrop-filter:blur(var(--dfy-blur,7px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.08)) !important;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.02) 42%, rgba(0,0,0,.10)),
+      rgba(14,18,22,var(--dfy-alpha,.15)) !important;
+    border:1px solid transparent !important;
+    box-shadow:
+      inset 0 14px 20px -14px rgba(255,255,255,.28),
+      inset 0 -16px 22px -14px rgba(0,0,0,.30),
+      0 18px 44px rgba(0,0,0,.32), 0 4px 12px rgba(0,0,0,.20) !important;
+    text-shadow:0 1px 6px rgba(0,0,0,.45);
+  }
+  html.dfy-refract #dfy-toolbar{
+    -webkit-backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,7px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.08)) !important;
+    backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,7px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.08)) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.10) 42%, rgba(0,0,0,.03)),
+      rgba(246,248,250,var(--dfy-alpha-l,.18)) !important;
+    box-shadow:
+      inset 0 14px 20px -14px rgba(255,255,255,.65),
+      inset 0 -16px 22px -14px rgba(31,38,52,.14),
+      0 18px 44px rgba(31,38,52,.18), 0 4px 12px rgba(31,38,52,.10) !important;
+    text-shadow:none;
+  }
+  #dfy-toolbar .dfy-go{
+    background:linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.16)) !important;
+  }
+  /* 指针漫射光：三层叠加，指针处最强、向外衰减到无 */
+  #dfy-toolbar .dfy-light-spot{
+    background:
+      radial-gradient(200px 96px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.40) 0%, rgba(255,255,255,.26) 34%,
+        rgba(255,255,255,.10) 62%, rgba(255,255,255,0) 86%),
+      radial-gradient(420px 170px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.22) 0%, rgba(255,255,255,.13) 36%,
+        rgba(255,255,255,.05) 64%, rgba(255,255,255,0) 90%),
+      radial-gradient(680px 240px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.10) 0%, rgba(255,255,255,.045) 48%,
+        rgba(255,255,255,0) 88%) !important;
+    mix-blend-mode:screen; transition:opacity .4s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-light-spot{
+    mix-blend-mode:normal;
+    background:
+      radial-gradient(200px 96px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.85) 0%, rgba(255,255,255,.55) 34%,
+        rgba(255,255,255,.22) 62%, rgba(255,255,255,0) 86%),
+      radial-gradient(420px 170px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.50) 0%, rgba(255,255,255,.30) 36%,
+        rgba(255,255,255,.12) 64%, rgba(255,255,255,0) 90%) !important;
+  }
+  /* 按钮透光同步加强：光心在指针处最亮 */
+  #dfy-toolbar button:not(.dfy-lang-opt)::after{
+    background:radial-gradient(150px 84px at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.34) 0%, rgba(255,255,255,.18) 36%,
+      rgba(255,255,255,.06) 62%, rgba(255,255,255,0) 86%) !important;
+  }
+  #dfy-toolbar .dfy-ripple{
+    background:radial-gradient(circle,
+      rgba(255,255,255,.55), rgba(255,255,255,.24) 42%, rgba(255,255,255,0) 72%) !important;
   }
 
 `;
@@ -4452,10 +4522,10 @@
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
-    const alpha = 0.40 - 0.26 * t;          // .40 -> .14（v4.9.4 真通透；默认55%≈.26，内容透出）
-    const blur = (14 - 4 * t).toFixed(1);   // 14px -> 10px（清玻璃不糊成灰条）
-    const sat = Math.round(132 + 18 * t);   // 132% -> 150%（适中，不放大颜色出彩虹）
-    const bright = (1.05 + 0.05 * t).toFixed(3);
+    const alpha = 0.26 - 0.20 * t;          // .26 -> .06（v4.9.5 参考图清透；默认55%≈.15，背景透出）
+    const blur = (10 - 5 * t).toFixed(1);   // 10px -> 5px（默认≈7.3px，图案透出不糊）
+    const sat = Math.round(145 + 25 * t);   // 145% -> 170%（背景颜色透出更鲜活）
+    const bright = (1.06 + 0.05 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
     root.setProperty('--dfy-alpha-l', Math.max(0.15, Math.min(0.96, alpha + 0.03)).toFixed(3));
