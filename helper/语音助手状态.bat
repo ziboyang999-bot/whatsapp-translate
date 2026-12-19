@@ -9,7 +9,7 @@ if defined PY goto run
 python -c "import sys" >nul 2>nul
 if not errorlevel 1 set "PY=python"
 if defined PY goto run
-echo Python not found. Double-click the start bat first (it installs Python).
+echo Python not found. Double-click the start .vbs first (silent, installs Python if needed).
 echo.
 pause
 exit /b 1

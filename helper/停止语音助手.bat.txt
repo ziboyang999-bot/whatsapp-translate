@@ -20,7 +20,8 @@ for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":8765" ^| findstr LISTENING'
 echo Voice helper stopped (fallback).
 :remove_autostart
 del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\WhatsApp Voice Helper.lnk" >nul 2>nul
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "WhatsApp Voice Helper" /f >nul 2>nul
 echo Auto-start on login is also removed.
-echo To use voice translation again, double-click the start bat once.
+echo To use voice translation again, double-click the start .vbs once (silent, no window).
 echo.
 pause

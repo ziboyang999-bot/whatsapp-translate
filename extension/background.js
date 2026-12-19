@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v4.5.2
+// WhatsApp 翻译助手 background service worker v4.5.3
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 // v4.5.0 免刷新更新：更新覆盖文件后 content 请求 dfy-reload，这里先记下
@@ -130,11 +130,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: false, status: 0, error: '音频数据解码失败' });
       return;
     }
-    sendResponse(await helperFetch('/transcribe', {
+    const lang = String(msg.language || '').replace(/[^a-z-]/gi, '');
+    sendResponse(await helperFetch('/transcribe' + (lang ? '?lang=' + encodeURIComponent(lang) : ''), {
       method: 'POST',
       headers: { 'Content-Type': msg.contentType || 'audio/ogg' },
       body,
-    }, 180000));
+    }, 120000));
   })();
   return true; // 异步 sendResponse
 });

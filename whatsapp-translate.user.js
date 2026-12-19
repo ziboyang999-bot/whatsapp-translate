@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.5.2
+// @version      4.5.3
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,8 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.5.2（大肥鱼）
+// WhatsApp 翻译助手 v4.5.3（大肥鱼）
+// v4.5.3：语音提速（默认 base 模型+按所选语种直转不自动识别+内存解码，目标总耗时3-5秒）+助手静默启动无窗口。
 // v4.5.2：玻璃通透滑杆从工具栏收进「设置」齿轮按钮的玻璃弹出面板，工具栏更干净；滑杆+百分比自动记住。
 // v4.5.1：去掉单独的更新进度卡，进度只显示在工具栏更新按钮里（更新中 x% + 按钮内填充条），失败只弹 toast。
 // v4.5.0：发文语种改下拉选择（俄/英/乌兹别克/哈萨克/吉尔吉斯/塔吉克/土耳其/阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德/中文，选择记住）；
@@ -48,7 +49,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.5.2';
+  const DFY_VERSION = '4.5.3';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -916,15 +917,19 @@
   const skipText = (t) => /^https?:\/\/\S+$/.test(t) || !/[\p{L}]/u.test(t);
   const guessLang = (t) => (/[\u0400-\u04ff]/.test(t) ? 'ru' : 'en');
 
-  async function fetchText(url) {
-    const r = await fetch(url);
+  async function fetchText(url, timeoutMs) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), timeoutMs || 4000);
+    let r;
+    try { r = await fetch(url, { signal: ctl.signal }); }
+    finally { clearTimeout(t); }
     if (!r.ok) throw new Error('http ' + r.status);
     return r.text();
   }
   async function viaGoogle(text, sl, tl) {
     const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl +
       '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(text);
-    const data = JSON.parse(await fetchText(url));
+    const data = JSON.parse(await fetchText(url, 3000));
     const out = data[0].map((s) => s[0]).join('').trim();
     if (!out) throw new Error('empty');
     return out;
@@ -946,7 +951,7 @@
     for (const part of chunkText(text)) {
       const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(part) +
         '&langpair=' + src + '%7C' + tl;
-      const data = JSON.parse(await fetchText(url));
+      const data = JSON.parse(await fetchText(url, 4000));
       const t = ((data.responseData || {}).translatedText || '').trim();
       if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(t)) throw new Error('backup bad');
       outs.push(t);
@@ -1480,8 +1485,8 @@
     // v3.4 提速：先立刻查一次，之后靠钩子 captured 事件唤醒（兜底120ms轮询），
     // 总上限约4秒；旧版固定250ms轮询×24轮，多条语音光抓取就排队近一分钟。
     for (let i = 0; i < 40 && !blob && Date.now() - clickAt < 4500; i++) {
-      if (i > 0) await waitCaptureEvent(120);
-      const list = await dfyHookRequest('list', null, 500);
+      if (i > 0) await waitCaptureEvent(40);
+      const list = await dfyHookRequest('list', null, 300);
       const cap = pickCapture(list && list.captures, wantDur, clickAt, rejected);
       if (cap) {
         const b = await blobFromCapture(cap).catch(() => null);
@@ -1493,7 +1498,7 @@
           else rejected.add(cap.id); // 时长对不上=不是这条，拉黑继续等
         } else rejected.add(cap.id);
       }
-      if (!blob && i % 4 === 3) { // DOM 兜底降频：只看本行内的 audio，同一 src 不重复 fetch
+      if (!blob && i % 2 === 1) { // DOM 兜底：只看本行内的 audio，同一 src 不重复 fetch
         const src = findAudioSrc(row);
         if (src && src !== domTriedSrc) {
           domTriedSrc = src;
@@ -1533,7 +1538,7 @@
     'update-status': ['/update/status', 'GET', 5000],
     transcribe: ['/transcribe', 'POST', 180000],
   };
-  async function helperRequest(kind, blob, force) {
+  async function helperRequest(kind, blob, force, language) {
     const inExt = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage;
     if (inExt) {
       const msg = { type: kind === 'health' ? 'dfy-helper-health'
@@ -1542,6 +1547,7 @@
         : kind === 'update-status' ? 'dfy-update-status' : 'dfy-helper-transcribe' };
       if (force) msg.force = true;
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
+      if (language) msg.language = language;
       let resp;
       const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 18000
         : kind === 'update-status' ? 6000 : 190000;
@@ -1564,7 +1570,8 @@
         opts.headers = { 'Content-Type': blob.type || 'audio/ogg' };
         opts.body = blob;
       }
-      const r = await fetch('http://127.0.0.1:8765' + route[0] + (force && kind === 'update-check' ? '?force=1&t=' + Date.now() : ''), { cache: 'no-store', ...opts });
+      const qs = force && kind === 'update-check' ? '?force=1&t=' + Date.now() : (language ? '?lang=' + encodeURIComponent(language) : '');
+      const r = await fetch('http://127.0.0.1:8765' + route[0] + qs, { cache: 'no-store', ...opts });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || ('助手返回 HTTP ' + r.status));
       return data;
@@ -1596,7 +1603,7 @@
     })();
     return helperCheckPromise;
   }
-  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/启动语音助手.bat 启动一次就行（后台运行，不用留黑窗口，以后开机自动启动）';
+  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/启动语音助手.vbs 启动一次就行（完全静默后台，不弹窗口，以后开机自动启动）';
   function showDownloadFallback(out, blob) {
     if (!blob) return;
     const a = document.createElement('a');
@@ -1608,9 +1615,9 @@
   }
   const voiceEntries = new Set(); // {row, btn, label, out, playBtn}
   // v3.4 提速：抓音频串行（防抢播放，但每条只点一下+事件唤醒，很快），
-  // 转写最多3条并行（助手 num_workers=3 配合）；同条语音缓存秒出
+  // 转写最多2条并行（助手 num_workers=2 配合，单条更快）；同条语音缓存秒出
   let grabQueue = Promise.resolve();
-  let transcribeSlots = 3; const transcribeWaiters = [];
+  let transcribeSlots = 2; const transcribeWaiters = [];
   const acquireSlot = () => transcribeSlots > 0 ? (transcribeSlots--, Promise.resolve())
     : new Promise((r) => transcribeWaiters.push(r));
   const releaseSlot = () => { const w = transcribeWaiters.shift(); if (w) w(); else transcribeSlots++; };
@@ -1665,18 +1672,20 @@
       return;
     }
     try {
-      const sha = await voiceKey(blob);
-      const key = sha ? messageIdOf(row) + ':' + sha : null; // 消息ID+音频SHA256，永不只用时长/大小
+      const mid = messageIdOf(row);
+      const sha = mid === 'noid' ? await voiceKey(blob) : null;
+      const key = mid !== 'noid' ? 'mid:' + mid : (sha ? 'sha:' + sha : null);
       let hit = key ? voiceCache.get(key) : null;
       if (!hit) {
         stage('排队转写…');
         await acquireSlot();
         stage('转写中…');
         let data;
-        try { data = await helperRequest('transcribe', blob); } finally { releaseSlot(); }
+        const hint = outLang === 'zh-CN' ? 'zh' : outLang; // 按所选语种直转，省自动识别（慢一倍）
+        try { data = await helperRequest('transcribe', blob, false, hint); } finally { releaseSlot(); }
         if (!data.text) throw new Error('empty transcript');
         stage('翻译中…');
-        const zh = data.zh || await translate(data.text, 'auto', 'zh-CN');
+        const zh = data.zh || await translate(data.text, data.lang || hint, 'zh-CN');
         hit = { text: data.text, zh };
         if (key) { voiceCache.set(key, hit); saveVoiceCache(); }
       }

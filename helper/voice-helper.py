@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """本地语音转写助手：POST /transcribe (audio body) -> {text, lang}
-用 faster-whisper 本地转写（v3.4：int8+beam1+VAD+门外贸俄文提示词，启动预加载）。
-模型按电脑核数自适应：>=8核用 small（更准），核少用 base（更快，提示词已大幅改善准确率）；
-环境变量 DFY_WHISPER_MODEL=small/base 可强制指定。音频不出本机。需 ffmpeg 转 16kHz mono。
-启动: 双击 启动语音助手.bat（后台无窗口+开机自启，日志 helper.log）；
+用 faster-whisper 本地转写（v4.5.3 提速：默认 base int8+beam1+VAD+所选语种提示，
+不再自动识别语种——实测自动识别让转写翻倍；质量太差才自动识别兜底重跑。
+音频内存解码不落临时文件、不起 ffmpeg 窗口。环境变量 DFY_WHISPER_MODEL=small 可换更准模型。
+启动: 双击 启动语音助手.vbs（完全静默后台+开机自启，日志 helper.log）；
 命令行: voice-helper.py --status / --stop / --check-update / --update
 """
 import json, subprocess, tempfile, os, wave, time, hashlib, sys, re, io, shutil, zipfile
@@ -14,10 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "4.5.2"
+VERSION = "4.5.3"
 _CPU = os.cpu_count() or 4
-# 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
-MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
+# 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
+MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.5.3 默认 base：small 实测慢3倍，目标总耗时3-5秒
 # 门外贸俄文提示词：帮模型认准行业词/数字/地名，减少同音误转（语言仍自动检测，英/乌兹别克语音不受限）
 # 实测短提示词比长提示词又快又准（长提示词每段都要多解码）
 INITIAL_PROMPT = os.environ.get("DFY_WHISPER_PROMPT",
@@ -30,6 +30,71 @@ _model_error = ""
 _cache = OrderedDict()  # sha256(audio) -> {text, lang}，同条语音不重复转写
 _cache_lock = threading.Lock()
 _CACHE_MAX = 200
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+def _no_window_kwargs(detached=False):
+    """Windows 下所有子进程都不弹控制台窗口（pythonw 拉起 ffmpeg/pip 也一样）。"""
+    if os.name != "nt":
+        return {"start_new_session": True} if detached else {}
+    flags = _CREATE_NO_WINDOW
+    if detached:
+        flags |= 0x00000208  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    return {"creationflags": flags}
+
+def _ensure_deps():
+    """首次运行静默装转写组件（无窗口），装好前 health 显示模型加载中。"""
+    try:
+        import av, faster_whisper  # noqa: F401
+        if int(str(av.__version__).split(".")[0]) < 19:
+            return True
+        pkgs = ["av==18.1.1"]
+    except Exception:
+        pkgs = ["faster-whisper==1.2.1", "av>=14,<19", "huggingface-hub<1.0"]
+    print("installing transcription components silently: " + " ".join(pkgs), flush=True)
+    try:
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                        "--disable-pip-version-check", "--upgrade"] + pkgs,
+                       check=True, stdin=subprocess.DEVNULL, **_no_window_kwargs())
+        print("transcription components ready", flush=True)
+        return True
+    except Exception as e:
+        print(f"component install failed: {e}", flush=True)
+        return False
+
+def _install_autostart():
+    """开机自启走注册表 Run 键 + pythonw，登录时完全无窗口（不再用快捷方式）。"""
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+        exe = sys.executable or "pythonw.exe"
+        if exe.lower().endswith("python.exe"):
+            cand = exe[:-len("python.exe")] + "pythonw.exe"
+            if os.path.isfile(cand):
+                exe = cand
+        cmd = f'"{exe}" "{os.path.join(BASE_DIR, "voice-helper.py")}" --background'
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Run",
+                            0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "WhatsApp Voice Helper", 0, winreg.REG_SZ, cmd)
+        # 旧版 Startup 快捷方式删掉，避免登录时双开（单实例也会挡，但干净点）
+        lnk = os.path.join(os.environ.get("APPDATA", ""),
+                           r"Microsoft\Windows\Start Menu\Programs\Startup\WhatsApp Voice Helper.lnk")
+        if os.path.isfile(lnk):
+            os.remove(lnk)
+    except Exception as e:
+        print(f"autostart install failed: {e}", flush=True)
+
+def _remove_autostart():
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Run",
+                            0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, "WhatsApp Voice Helper")
+    except Exception:
+        pass
 def _patch_av():
     # PyAV>=19 removed metadata_errors kwarg that faster-whisper 1.2.1 passes to av.open()
     try:
@@ -56,9 +121,10 @@ def model():
                     # 并行度按模型分：base 轻量3并行；small 重，2并行+每worker多线程，
                     # 避免多条抢CPU互相拖慢（实测 small 3并行比顺序还慢）
                     if MODEL_NAME == "base":
-                        threads, workers = 2, 3
+                        # 实测 base 2线程x2worker 分段并行最快；核多给4线程
+                        threads, workers = (2 if _CPU <= 4 else 4), 2
                     else:
-                        threads, workers = max(4, _CPU // 2), 2
+                        threads, workers = min(6, max(4, _CPU // 2)), 1
                     _model = WhisperModel(MODEL_NAME, device="cpu", compute_type="int8",
                                           cpu_threads=threads, num_workers=workers)
                     break
@@ -76,33 +142,96 @@ def model():
 def _preload():
     t0 = time.time()
     try:
+        _ensure_deps()
+        try:
+            import av  # noqa: F401  (warm decode import, first voice no delay)
+        except Exception:
+            pass
         model()
         # 预热一次推理，首条语音不用等图优化
         import numpy as np
-        list(_model.transcribe(np.zeros(16000, dtype=np.float32), beam_size=1)[0])
+        _warm = (np.random.default_rng(7).standard_normal(16000 * 3) * 0.05).astype(np.float32)
+        list(_model.transcribe(_warm, beam_size=1, language="ru",
+                               initial_prompt=INITIAL_PROMPT, vad_filter=True)[0])
         print(f"model {MODEL_NAME} ready in {time.time()-t0:.1f}s", flush=True)
     except Exception as e:
         print(f"model preload failed: {e}", flush=True)
 
-def wav_to_array(path):
-    # Bypass faster-whisper decode_audio/av.open entirely: we already made 16k mono wav via ffmpeg
+def _normalize(audio):
     import numpy as np
-    with wave.open(path, "rb") as w:
-        frames = w.readframes(w.getnframes())
-        width, ch = w.getsampwidth(), w.getnchannels()
-    if width == 2:
-        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-    elif width == 4:
-        audio = np.frombuffer(frames, dtype=np.int32).astype(np.float32) / 2147483648.0
-    else:
-        audio = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128) / 128.0
-    if ch > 1:
-        audio = audio.reshape(-1, ch).mean(axis=1)
-    # 峰值归一化（便宜）：语音录得小声时放大到接近满幅，转写更准；已够响不动
+    audio = np.ascontiguousarray(audio, dtype=np.float32)
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-    if 0.01 < peak < 0.7:
+    if 0.01 < peak < 0.7:  # 录得小声时放大，转写更准；已够响不动
         audio = audio * (0.95 / peak)
-    return np.ascontiguousarray(audio, dtype=np.float32)
+    return audio
+
+def decode_audio_bytes(data):
+    """内存解码到 16kHz mono float32：PyAV 直解 ogg/opus，不落临时文件、
+    不起 ffmpeg 进程（省启动开销，也不会在 Windows 闪控制台窗口）。"""
+    import numpy as np
+    try:
+        import av
+        _patch_av()
+        container = av.open(io.BytesIO(data))
+        stream = container.streams.audio[0]
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+        chunks = []
+        for frame in container.decode(stream):
+            for out in resampler.resample(frame):
+                chunks.append(out.to_ndarray().reshape(-1))
+        for out in resampler.resample(None):
+            chunks.append(out.to_ndarray().reshape(-1))
+        if chunks:
+            return _normalize(np.concatenate(chunks).astype(np.float32) / 32768.0)
+        raise ValueError("no audio frames")
+    except Exception:
+        # 兜底：ffmpeg 管道解码（同样无窗口、无临时文件）
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le",
+             "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", "pipe:1"],
+            input=data, capture_output=True, check=True, **_no_window_kwargs())
+        return _normalize(np.frombuffer(r.stdout, dtype=np.int16).astype(np.float32) / 32768.0)
+
+_LANGS = {"ru", "en", "uz", "kk", "ky", "tg", "tr", "az", "ar", "fa", "ur",
+          "es", "pt", "fr", "de", "zh"}
+_PROMPT_LANGS = {"ru", "kk", "ky", "tg", "uz"}
+
+def _run_transcribe(audio, language):
+    kw = {}
+    if language in _PROMPT_LANGS or language is None:
+        kw["initial_prompt"] = INITIAL_PROMPT
+    segs, info = model().transcribe(
+        audio, beam_size=1, best_of=1, temperature=0,
+        language=language,  # 所选语种直转；None=自动识别（慢一倍，只作兜底）
+        vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 200},
+        condition_on_previous_text=False, without_timestamps=True, **kw)
+    seg_list = list(segs)
+    text = "".join(s.text for s in seg_list).strip()
+    dur = sum(max(0.1, (s.end or 0) - (s.start or 0)) for s in seg_list) or 1.0
+    logp = sum(s.avg_logprob * max(0.1, (s.end or 0) - (s.start or 0))
+               for s in seg_list) / dur if seg_list else -9.0
+    nospeech = sum(s.no_speech_prob * max(0.1, (s.end or 0) - (s.start or 0))
+                   for s in seg_list) / dur if seg_list else 1.0
+    return text, info.language, logp, nospeech
+
+def transcribe_audio(data, hint):
+    """返回 (result, decode_ms, transcribe_ms)。hint 为扩展所选语种；
+    质量太差（多半语种对不上）才自动识别重跑，正常语音走快速通道。"""
+    t0 = time.time()
+    audio = decode_audio_bytes(data)
+    decode_ms = int((time.time() - t0) * 1000)
+    t1 = time.time()
+    language = hint if hint in _LANGS else None
+    text, lang, logp, nospeech = _run_transcribe(audio, language)
+    fallback = False
+    if language and (not text or logp < -1.05 or nospeech > 0.65):
+        text2, lang2, logp2, _ = _run_transcribe(audio, None)
+        if text2 and (not text or logp2 > logp):
+            text, lang, fallback = text2, lang2, True
+    ms = int((time.time() - t1) * 1000)
+    return ({"text": text, "lang": lang, "hint": language or "auto",
+             "fallback": fallback}, decode_ms, ms)
 
 # ---------- v3.8 自动更新 ----------
 # 原理：读同目录 update-source.json 里的 manifest_url（一个固定网址的 version.json）。
@@ -144,7 +273,7 @@ def _cli_status(quiet=False):
     h = _health()
     if not h:
         if not quiet:
-            print("语音助手没有运行。双击「启动语音助手.bat」启动一次即可"
+            print("语音助手没有运行。双击「启动语音助手.vbs」启动一次即可（完全静默，不弹窗口）"
                   "（后台运行，不用留黑窗口，以后开机自动启动）。")
         return 1
     if not quiet:
@@ -157,6 +286,7 @@ def _cli_status(quiet=False):
     return 0
 
 def _cli_stop():
+    _remove_autostart()
     if not _health():
         print("语音助手本来就没在运行。")
         return 0
@@ -562,7 +692,7 @@ def _schedule_helper_restart():
         "    time.sleep(0.5)\n"
         "time.sleep(0.5)\n"
         "kw={}\n"
-        "if os.name=='nt': kw['creationflags']=0x00000208\n"
+        "if os.name=='nt': kw['creationflags']=0x08000208\n"
         "else: kw['start_new_session']=True\n"
         "subprocess.Popen([sys.argv[1],sys.argv[2],'--background'],cwd=sys.argv[3],"
         "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**kw)\n"
@@ -572,7 +702,7 @@ def _schedule_helper_restart():
         try:
             kw = {}
             if os.name == "nt":
-                kw["creationflags"] = 0x00000208  # DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP
+                kw["creationflags"] = 0x08000208  # CREATE_NO_WINDOW|DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP
             else:
                 kw["start_new_session"] = True
             subprocess.Popen([exe, "-c", watcher, exe, helper_path, BASE_DIR],
@@ -678,7 +808,11 @@ class H(BaseHTTPRequestHandler):
         if path != "/transcribe":
             self.send_response(404); self._cors(); self.end_headers(); return
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        key = hashlib.sha256(data).hexdigest()
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        hint = (qs.get("lang") or [self.headers.get("X-DFY-Language") or ""])[0].strip().lower()
+        if hint == "zh-cn":
+            hint = "zh"
+        key = hashlib.sha256(data).hexdigest() + ":" + (hint or "auto")
         with _cache_lock:
             hit = _cache.get(key)
             if hit: _cache.move_to_end(key)
@@ -689,26 +823,18 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body); return
         t0 = time.time()
         try:
-            with tempfile.TemporaryDirectory() as d:
-                src, wav = os.path.join(d, "a.in"), os.path.join(d, "a.wav")
-                open(src, "wb").write(data)
-                subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src,
-                                "-ar", "16000", "-ac", "1", wav], check=True)
-                segs, info = model().transcribe(
-                    wav_to_array(wav), beam_size=1, best_of=1, temperature=0,
-                    language=None,  # 自动检测（俄/英/乌兹别克都行），提示词只做行业词引导
-                    initial_prompt=INITIAL_PROMPT,
-                    vad_filter=True,
-                    vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 200},
-                    condition_on_previous_text=False, without_timestamps=True)
-                text = "".join(s.text for s in segs).strip()
-            result = {"text": text, "lang": info.language}
+            result, decode_ms, transcribe_ms = transcribe_audio(data, hint)
+            if not result["text"]:
+                raise ValueError("empty transcript")
             with _cache_lock:
                 _cache[key] = result
                 while len(_cache) > _CACHE_MAX: _cache.popitem(last=False)
             ms = int((time.time() - t0) * 1000)
-            print(f"transcribe {len(data)//1024}KB -> {ms}ms", flush=True)
-            body = json.dumps({**result, "cached": False, "ms": ms}).encode()
+            print(f"transcribe {len(data)//1024}KB hint={hint or 'auto'} "
+                  f"decode={decode_ms}ms whisper={transcribe_ms}ms total={ms}ms", flush=True)
+            body = json.dumps({**result, "cached": False, "ms": ms,
+                               "decode_ms": decode_ms,
+                               "transcribe_ms": transcribe_ms}).encode()
             self.send_response(200); self._cors()
             self.send_header("Content-Type", "application/json"); self.end_headers()
             self.wfile.write(body)
@@ -738,7 +864,7 @@ def _cli_update(check_only=False):
     except UpdateError as e:
         print("更新失败：" + str(e)); return 1
     print(r.get("message", "更新完成") + f"（旧版备份在 {r.get('backup','')}）")
-    print("下一步：双击「停止语音助手.bat」再双击「启动语音助手.bat」重启助手"
+    print("下一步：双击「停止语音助手.bat」再双击「启动语音助手.vbs」重启助手"
           "（后台运行，不用留黑窗口）；Chrome 扩展页点一次刷新，或刷新 WhatsApp 页面。")
     return 0
 
@@ -761,6 +887,7 @@ if __name__ == "__main__":
         sys.exit(0)
     print(f"voice helper v{VERSION} on http://127.0.0.1:8765 (background, log: helper.log)", flush=True)
     print(f"preloading model {MODEL_NAME} (first run downloads it)...", flush=True)
+    _install_autostart()
     threading.Thread(target=_preload, daemon=True).start()
     try:
         _server = _Server(("127.0.0.1", 8765), H)  # 多线程：转写/下模型时 /health 不被堵
