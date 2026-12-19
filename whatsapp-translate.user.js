@@ -1,0 +1,3255 @@
+// ==UserScript==
+// @name         WhatsApp 翻译助手（大肥鱼）
+// @namespace    dafeiyu
+// @version      4.2.0
+// @description  外文实时译中文（含自己发的）；输入中文一键译俄文/英文（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
+// @match        https://web.whatsapp.com/*
+// @grant        none
+// @run-at       document-start
+// ==/UserScript==
+
+
+// WhatsApp 翻译助手 v4.2.0（大肥鱼）
+// v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
+// v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
+// v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
+// v4.0.0：UI 改 Apple 液态玻璃风（毛玻璃模糊/高光边缘/折射渐变/弹性动画，深浅主题），功能不变。
+// v3.9.1：自动更新改走 jsDelivr 镜像（raw.githubusercontent 在国内 SSL 超时），旧 raw 配置自动迁移+双路回退。
+// v3.9.0：语音助手后台运行——双击启动 bat 一次即可，无黑窗口、开机自启、单实例、日志写 helper.log；新增停止/状态 bat；助手没开时提示双击启动 bat。
+// v3.8.0：自动更新——助手查固定网址的 version.json，有新版工具栏出「更新」按钮，点一下助手下载覆盖+备份，扩展自动重载（需先在 helper/update-source.json 配好固定更新网址）。
+// v3.7.4：PI 卖家/买家 WhatsApp、邮箱明确为可填项目（标签标注可填、占位为空提示、不预填示例值，旧示例邮箱自动清除）；卖家填一次自动记住，买家随历史 PI 保存。
+// v3.7.3：PI 主标题（及双语副标题）在页眉水平居中，所有生成语言一致；PDF/打印同步。
+// v3.7.2：PI 页眉去掉左上角公司名/电话/WhatsApp 重复块，只留标题、金线、单号日期与下方卖家卡片；PDF/打印同步。
+// v3.7.0：PI 生成语言可选（英文/俄文/英俄/中英/中俄），PDF/打印/摘要同步，偏好自动保存。
+// v3.6.1：PI 卖家/买家联系方式拆分电话/WhatsApp/邮箱/地址，旧合并字段自动迁移。
+// v3.6：PI PDF 高端版式（深墨+香槟金/卡片/斑马纹表/合计框）；v3.5：自动 PI（英俄双语 PDF/俄文摘要/产品图/历史）；v3.4：话术面板可单独关闭（×按钮/点面板外/Esc/再点「话术」）；多语音提速+准确率
+// （捕获事件唤醒+快轮询、转写3并行、助手 small int8 beam1+门外贸俄文提示词预加载）。
+// v3.3：常用话术库（预置门外贸话术，可自己增删改，点一下自动译成俄/英文填入输入框）
+// 1) 外文文字（含自己发的绿气泡）-> 气泡下显示中文  2) 输入中文 -> 一键译成俄文/英文替换输入框（不自动发送）
+// 3) 语音 -> 本地助手(127.0.0.1:8765)开着时自动转写+翻译；没开时一行小提示，也可点“译语音”
+// v2.3 根因修复：抽取前克隆行并剥掉一切译文块(自家/别家以“译：”开头的节点)，绝不把译文再译；
+// 每行最多一个译文块、dataset.dfyDone 标记后同hash永不重请求；自己消息多信号判定
+// (data-id/message-out/对齐/气泡祖先链绿底/已读勾/左右几何)任一命中即跳过并清译文；
+// 含“中文翻译：”或以中文为主的消息不译；文本规范化后作缓存key防措辞漂移；只扫视口附近行。
+// v2.4：带引用回复的消息，译文改挂引用框外的正文下，不再被引用区截断隐藏。
+// v2.5：仅 UI 优化。
+// v2.6：Lexical 输入框多策略替换+回读校验（失败不谎报已译）；工具栏改紧凑单行可收起，状态改小 toast。
+// v2.7：语音抓取改页面世界钩子（MAIN world hook createObjectURL/play/Audio + postMessage 取音频），
+// 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
+(function () {
+  'use strict';
+  if (window.__dfyWaTranslateV31) return;
+  window.__dfyWaTranslateV31 = true;
+  // 清掉旧版残留工具栏（旧脚本在页面里时）
+  const oldBar = document.getElementById('dfy-toolbar');
+  if (oldBar) oldBar.remove();
+
+  // ---------- v2.5 UI 样式（仅外观；动画只用 opacity，不引起布局跳动） ----------
+  const DFY_CSS = `
+  /* ===== v4.1 极简中性磨砂玻璃：黑白灰、无彩色渐变、细边框、柔和阴影 ===== */
+  @keyframes dfyFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes dfyGlassIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
+  @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress{
+    -webkit-backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
+    backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
+  }
+  /* ---------- 工具栏 ---------- */
+  #dfy-toolbar{
+    --dfy-text:#f5f5f7; --dfy-sub:#a1a1a6;
+    --dfy-seg-bg:rgba(255,255,255,.08);
+    --dfy-hover:rgba(255,255,255,.10);
+    --dfy-line:rgba(255,255,255,.14);
+    --dfy-inv-bg:#f5f5f7; --dfy-inv-text:#1d1d1f;
+    position:fixed; z-index:9999; display:flex; gap:4px; align-items:center;
+    box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(96vw,720px);
+    padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
+      rgba(28,28,30,var(--dfy-alpha,.62));
+    border:1px solid var(--dfy-line);
+    border-radius:999px;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.28),
+      inset 0 -1px 0 rgba(190,205,255,.10),
+      0 8px 28px rgba(0,0,0,.28),
+      0 0 42px rgba(175,195,235,.16);
+    font-family:inherit; animation:dfyGlassIn .25s ease-out;
+  }
+  #dfy-toolbar::before{
+    content:""; position:absolute; inset:-16px -8px; z-index:-1; pointer-events:none;
+    border-radius:999px; filter:blur(18px);
+    background:
+      radial-gradient(55% 120% at 22% 50%, rgba(175,198,242,.30), rgba(175,198,242,0) 70%),
+      radial-gradient(50% 120% at 78% 50%, rgba(242,214,178,.20), rgba(242,214,178,0) 70%);
+    animation:dfyHalo 6s ease-in-out infinite alternate;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    --dfy-text:#1d1d1f; --dfy-sub:#6e6e73;
+    --dfy-seg-bg:rgba(0,0,0,.06);
+    --dfy-hover:rgba(0,0,0,.06);
+    --dfy-line:rgba(0,0,0,.09);
+    --dfy-inv-bg:#1d1d1f; --dfy-inv-text:#f5f5f7;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0) 55%),
+      rgba(250,250,252,var(--dfy-alpha-l,.68));
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.9),
+      inset 0 -1px 0 rgba(120,140,190,.10),
+      0 8px 28px rgba(0,0,0,.12),
+      0 0 42px rgba(160,180,225,.22);
+  }
+  #dfy-toolbar button{ -webkit-tap-highlight-color:transparent; }
+  #dfy-toolbar .dfy-seg{
+    display:inline-flex; flex:none; padding:3px; gap:2px; border-radius:999px;
+    background:var(--dfy-seg-bg);
+  }
+  #dfy-toolbar .dfy-seg button{
+    appearance:none; border:none; background:transparent; color:var(--dfy-sub);
+    padding:5px 11px; border-radius:999px; font-size:12px; font-weight:500;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-toolbar .dfy-seg button:hover{ color:var(--dfy-text); background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-seg button:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-seg button.dfy-active{
+    background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
+    box-shadow:0 2px 12px rgba(190,205,240,.35), inset 0 1px 0 rgba(255,255,255,.5);
+  }
+  #dfy-toolbar .dfy-go{
+    appearance:none; flex:none; display:inline-flex; align-items:center; gap:6px;
+    border:none; background:var(--dfy-inv-bg); color:var(--dfy-inv-text);
+    padding:7px 13px; border-radius:999px;
+    font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; font-family:inherit;
+    transition:opacity .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-go:hover{ opacity:.88; }
+  #dfy-toolbar .dfy-go:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-go:disabled{ opacity:.45; cursor:default; transform:none; }
+  #dfy-toolbar .dfy-go svg{ width:14px; height:14px; flex:none; }
+  #dfy-toolbar .dfy-min{
+    appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
+    width:26px; height:26px; border-radius:999px; font-size:14px; line-height:1;
+    cursor:pointer; font-family:inherit; padding:0; transition:background .18s ease, color .18s ease;
+  }
+  #dfy-toolbar .dfy-min:hover{ background:var(--dfy-hover); color:var(--dfy-text); }
+  #dfy-toolbar.dfy-collapsed .dfy-seg,#dfy-toolbar.dfy-collapsed .dfy-go{ display:none; }
+  #dfy-toolbar.dfy-collapsed{ padding:4px 6px; }
+  #dfy-toolbar .dfy-auto{
+    appearance:none; flex:none; display:inline-flex; align-items:center; gap:5px;
+    border:none; background:transparent; color:var(--dfy-sub);
+    padding:5px 8px; border-radius:999px; font-size:12px; font-weight:500;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-toolbar .dfy-auto:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-auto:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-auto .dfy-dot{
+    width:7px; height:7px; border-radius:50%; flex:none;
+    background:transparent; box-shadow:inset 0 0 0 1.5px var(--dfy-sub);
+    transition:background .18s ease, box-shadow .18s ease;
+  }
+  #dfy-toolbar .dfy-auto.dfy-on{ color:var(--dfy-text); }
+  #dfy-toolbar .dfy-auto.dfy-on .dfy-dot{
+    background:var(--dfy-text); box-shadow:none;
+  }
+  #dfy-toolbar.dfy-collapsed .dfy-auto{ display:none; }
+  #dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn{
+    appearance:none; flex:none; border:1px solid var(--dfy-line);
+    background:transparent; color:var(--dfy-text);
+    padding:6px 12px; border-radius:999px; font-size:12px; font-weight:500;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+    transition:background .18s ease, color .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-phrase-btn:hover,#dfy-toolbar .dfy-pi-btn:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-phrase-btn.dfy-open,#dfy-toolbar .dfy-pi-btn.dfy-open{
+    background:var(--dfy-inv-bg); color:var(--dfy-inv-text); border-color:transparent; font-weight:600;
+  }
+  #dfy-toolbar .dfy-phrase-btn:active,#dfy-toolbar .dfy-pi-btn:active{ transform:scale(.97); }
+  #dfy-toolbar.dfy-collapsed .dfy-phrase-btn,#dfy-toolbar.dfy-collapsed .dfy-pi-btn{ display:none; }
+  #dfy-toolbar .dfy-update-btn{
+    appearance:none; flex:none; display:none; align-items:center; gap:6px;
+    border:none; background:var(--dfy-inv-bg); color:var(--dfy-inv-text);
+    border-radius:999px; padding:6px 12px; font-size:12px; font-weight:600;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+    transition:opacity .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-update-btn::before{
+    content:""; width:7px; height:7px; border-radius:50%; background:#e8a33d; flex:none;
+  }
+  #dfy-toolbar .dfy-update-btn:hover{ opacity:.88; }
+  #dfy-toolbar .dfy-update-btn:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-update-btn:disabled{ opacity:.5; cursor:default; transform:none; }
+  #dfy-toolbar .dfy-update-btn.dfy-show{ display:inline-flex; }
+  #dfy-toolbar .dfy-check-btn{
+    appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
+    border-radius:999px; padding:6px 8px; font-size:11px; font-weight:500;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+  }
+  #dfy-toolbar .dfy-check-btn:hover{ color:var(--dfy-text); background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-check-btn:disabled{ opacity:.5; cursor:default; }
+  #dfy-toolbar.dfy-collapsed .dfy-check-btn{ display:none; }
+  /* 苹果玻璃放大镜：透镜鼓起（JS 按指针距离缩放）+ 镜面高光跟随指针 + 弹簧回弹 */
+  #dfy-toolbar > button, #dfy-toolbar .dfy-seg button{
+    position:relative; overflow:hidden; transform-origin:center 60%;
+    transition:transform .38s cubic-bezier(.34,1.56,.64,1),
+      background .18s ease, color .18s ease, opacity .18s ease, box-shadow .25s ease;
+  }
+  #dfy-toolbar > button::after, #dfy-toolbar .dfy-seg button::after{
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:radial-gradient(64px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.50), rgba(255,255,255,.14) 42%, rgba(255,255,255,0) 68%);
+    opacity:0; transition:opacity .22s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] > button::after,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-seg button::after{
+    background:radial-gradient(64px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.85), rgba(255,255,255,.25) 42%, rgba(255,255,255,0) 68%);
+  }
+  #dfy-toolbar > button:hover::after, #dfy-toolbar .dfy-seg button:hover::after{ opacity:1; }
+  #dfy-toolbar > button:hover, #dfy-toolbar .dfy-seg button:hover{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(190,205,245,.18),
+      0 6px 18px rgba(0,0,0,.20), 0 0 20px rgba(190,205,245,.32);
+    z-index:2;
+  }
+  #dfy-toolbar > button:active, #dfy-toolbar .dfy-seg button:active{
+    transform:scale(.93) !important;
+    transition:transform .16s cubic-bezier(.34,1.56,.64,1);
+  }
+  /* 玻璃通透感滑杆 */
+  #dfy-toolbar .dfy-glass-ctl{
+    display:inline-flex; align-items:center; gap:5px; flex:none;
+    padding:0 4px 0 8px; color:var(--dfy-sub); font-size:11px; white-space:nowrap;
+  }
+  #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]{
+    -webkit-appearance:none; appearance:none; width:58px; height:4px; border-radius:999px;
+    background:linear-gradient(90deg, var(--dfy-text), rgba(127,127,127,.25));
+    outline:none; cursor:pointer; margin:0;
+  }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
+    -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
+    border:1px solid rgba(127,127,127,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+    transition:transform .25s cubic-bezier(.34,1.56,.64,1);
+  }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.25); }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-moz-range-thumb{
+    width:14px; height:14px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
+    border:1px solid rgba(127,127,127,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+  }
+  /* ---------- toast ---------- */
+  #dfy-toast{
+    position:fixed; z-index:10000; max-width:min(92vw,420px); box-sizing:border-box;
+    padding:8px 15px; border-radius:999px; font-size:12px; line-height:1.4; color:#f5f5f7;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .12));
+    border:1px solid rgba(255,255,255,.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 8px 28px rgba(0,0,0,.28),
+      0 0 36px rgba(175,195,235,.16);
+    pointer-events:none; opacity:0; transform:translateY(4px);
+    transition:opacity .22s ease, transform .22s ease;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  #dfy-toast.dfy-show{ opacity:1; transform:translateY(0); }
+  /* ---------- 译文块 / 语音 ---------- */
+  .dfy-translation{
+    margin-top:6px; padding:8px 11px 9px;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 60%),
+      rgba(127,127,127,.13);
+    border:1px solid rgba(127,127,127,.22);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 0 18px rgba(175,195,235,.08);
+    border-radius:12px; font-size:13px; line-height:1.5; color:inherit;
+    white-space:pre-wrap; overflow-anchor:none;
+    animation:dfyFadeIn .22s ease-out;
+  }
+  .dfy-translation[data-dfy-theme="light"]{
+    background:rgba(0,0,0,.045);
+    border-color:rgba(0,0,0,.07);
+  }
+  .dfy-translation .dfy-chip{
+    display:inline-block; vertical-align:1px; margin-right:7px; padding:1px 8px;
+    border-radius:999px; color:inherit;
+    background:rgba(127,127,127,.24);
+    font-size:10px; font-weight:600; line-height:1.6; letter-spacing:.5px;
+  }
+  .dfy-voice-wrap{ margin:6px 8px 2px; animation:dfyFadeIn .22s ease-out; }
+  .dfy-voice-btn{
+    appearance:none; display:inline-flex; align-items:center; gap:6px;
+    padding:5px 12px; border:1px solid rgba(127,127,127,.30); border-radius:999px;
+    background:rgba(127,127,127,.14);
+    color:inherit; font-size:12px; font-weight:500; cursor:pointer; font-family:inherit;
+    -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px);
+    transition:background .18s ease, transform .12s ease;
+  }
+  .dfy-voice-btn:hover{ background:rgba(127,127,127,.24); }
+  .dfy-voice-btn:active{ transform:scale(.97); }
+  .dfy-voice-btn:disabled{ opacity:.5; cursor:default; transform:none; }
+  .dfy-voice-btn svg{ width:14px; height:14px; flex:none; opacity:.75; }
+  .dfy-voice-out{
+    font-size:13px; line-height:1.5; white-space:pre-wrap; margin-top:6px;
+    padding:8px 11px; border-radius:12px;
+    background:rgba(127,127,127,.14);
+    border:1px solid rgba(127,127,127,.22);
+    animation:dfyFadeIn .22s ease-out;
+  }
+  .dfy-voice-out:empty{ display:none; }
+  body.dfy-auto-off .dfy-translation{ display:none !important; }
+  body.dfy-mine-off .dfy-translation[data-dfy-mine="1"]{ display:none !important; }
+  .dfy-voice-out.dfy-compact{ font-size:12px; line-height:1.4; padding:5px 10px; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:999px; }
+  /* ---------- 更新进度卡 ---------- */
+  @keyframes dfyUpdShimmer{ from{ transform:translateX(-100%);} to{ transform:translateX(260%);} }
+  #dfy-update-progress{
+    --dfy-u-text:#f5f5f7; --dfy-u-sub:#a1a1a6;
+    --dfy-u-track:rgba(255,255,255,.14); --dfy-u-fill:#f5f5f7;
+    position:fixed; z-index:10001; box-sizing:border-box; width:min(92vw,360px);
+    padding:14px 16px 13px; border-radius:20px; color:var(--dfy-u-text);
+    font-size:13px; line-height:1.45;
+    background:
+      linear-gradient(160deg, rgba(190,205,245,.14), rgba(255,255,255,0) 45%),
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .08));
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.30), 0 16px 44px rgba(0,0,0,.32),
+      0 0 54px rgba(175,195,235,.20);
+    animation:dfyGlassIn .25s ease-out;
+  }
+  #dfy-update-progress[data-dfy-theme="light"]{
+    --dfy-u-text:#1d1d1f; --dfy-u-sub:#6e6e73;
+    --dfy-u-track:rgba(0,0,0,.09); --dfy-u-fill:#1d1d1f;
+    background:
+      linear-gradient(160deg, rgba(180,198,240,.20), rgba(255,255,255,0) 45%),
+      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .10));
+    border-color:rgba(0,0,0,.09);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 16px 44px rgba(0,0,0,.14),
+      0 0 54px rgba(160,180,225,.26);
+  }
+  #dfy-update-progress .dfy-upd-head{ display:flex; align-items:center; gap:8px; font-weight:600; }
+  #dfy-update-progress .dfy-upd-pct{ margin-left:auto; font-size:18px; font-weight:600; color:var(--dfy-u-text); font-variant-numeric:tabular-nums; }
+  #dfy-update-progress .dfy-upd-msg{ margin-top:5px; color:var(--dfy-u-sub); word-break:break-all; }
+  #dfy-update-progress .dfy-upd-sub{ margin-top:2px; font-size:12px; color:var(--dfy-u-sub); opacity:.8; word-break:break-all; }
+  #dfy-update-progress .dfy-upd-track{
+    margin-top:11px; height:6px; border-radius:999px; overflow:hidden; position:relative;
+    background:var(--dfy-u-track);
+  }
+  #dfy-update-progress .dfy-upd-fill{
+    height:100%; width:0%; border-radius:999px; position:relative; overflow:hidden;
+    background:var(--dfy-u-fill);
+    box-shadow:0 0 10px rgba(190,205,245,.55);
+    transition:width .4s ease;
+  }
+  #dfy-update-progress.dfy-indeterminate .dfy-upd-fill{ width:38% !important; animation:dfyUpdShimmer 1.15s ease-in-out infinite; }
+  #dfy-update-progress.dfy-error .dfy-upd-fill{ background:#d64545; }
+  #dfy-update-progress.dfy-error .dfy-upd-pct{ color:#d64545; }
+  #dfy-update-progress .dfy-upd-close{
+    display:none; margin-top:11px; appearance:none; border:1px solid rgba(127,127,127,.35);
+    background:transparent; color:inherit; padding:6px 16px; border-radius:999px;
+    font-size:12px; font-weight:500; cursor:pointer; font-family:inherit;
+    transition:background .18s ease;
+  }
+  #dfy-update-progress .dfy-upd-close:hover{ background:rgba(127,127,127,.14); }
+  #dfy-update-progress.dfy-error .dfy-upd-close{ display:inline-block; }
+  /* ---------- 面板（话术 / PI 共用变量） ---------- */
+  #dfy-phrases,#dfy-pi{
+    --dfy-p-text:#f5f5f7; --dfy-p-sub:#a1a1a6;
+    --dfy-p-item:rgba(255,255,255,.05);
+    --dfy-p-item-hover:rgba(255,255,255,.10);
+    --dfy-p-input:rgba(255,255,255,.07);
+    --dfy-p-line:rgba(255,255,255,.12); --dfy-p-border:var(--dfy-p-line);
+    --dfy-p-focus:rgba(255,255,255,.42);
+    --dfy-p-inv-bg:#f5f5f7; --dfy-p-inv-text:#1d1d1f;
+    position:fixed; z-index:9998; display:none; flex-direction:column; box-sizing:border-box;
+    background:
+      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,.13), rgba(185,202,242,0) 60%),
+      radial-gradient(100% 55% at 88% 0%, rgba(242,216,182,.08), rgba(242,216,182,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 32%),
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .06));
+    border:1px solid var(--dfy-p-line); border-radius:20px;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.30),
+      inset 0 -1px 0 rgba(190,205,255,.08),
+      0 16px 48px rgba(0,0,0,.32),
+      0 0 64px rgba(175,195,235,.17);
+    color:var(--dfy-p-text); font-size:13px; font-family:inherit;
+    animation:dfyGlassIn .25s ease-out; overflow:hidden;
+  }
+  #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"]{
+    --dfy-p-text:#1d1d1f; --dfy-p-sub:#6e6e73;
+    --dfy-p-item:rgba(0,0,0,.035);
+    --dfy-p-item-hover:rgba(0,0,0,.07);
+    --dfy-p-input:rgba(0,0,0,.045);
+    --dfy-p-line:rgba(0,0,0,.09);
+    --dfy-p-focus:rgba(0,0,0,.38);
+    --dfy-p-inv-bg:#1d1d1f; --dfy-p-inv-text:#f5f5f7;
+    background:
+      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,.20), rgba(175,196,240,0) 60%),
+      radial-gradient(100% 55% at 88% 0%, rgba(242,214,178,.14), rgba(242,214,178,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,0) 32%),
+      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .06));
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.95),
+      0 16px 48px rgba(0,0,0,.14),
+      0 0 64px rgba(160,180,225,.24);
+  }
+  #dfy-phrases{ width:min(92vw,430px); max-height:min(62vh,520px); }
+  #dfy-pi{ width:min(94vw,560px); max-height:min(78vh,720px); }
+  #dfy-phrases.dfy-show,#dfy-pi.dfy-show{ display:flex; }
+  #dfy-phrases .dfy-p-list::-webkit-scrollbar,#dfy-pi .dfy-pi-scroll::-webkit-scrollbar,
+  #dfy-pi .dfy-pi-history::-webkit-scrollbar{ width:6px; }
+  #dfy-phrases .dfy-p-list::-webkit-scrollbar-thumb,#dfy-pi .dfy-pi-scroll::-webkit-scrollbar-thumb,
+  #dfy-pi .dfy-pi-history::-webkit-scrollbar-thumb{
+    background:rgba(127,127,127,.40); border-radius:999px;
+  }
+  #dfy-phrases .dfy-p-head{
+    display:flex; align-items:center; gap:8px; padding:13px 14px 8px; flex:none;
+  }
+  #dfy-phrases .dfy-p-title{ font-weight:600; font-size:14px; flex:none; }
+  #dfy-phrases .dfy-p-search{
+    flex:1; min-width:0; box-sizing:border-box; border:1px solid var(--dfy-p-line);
+    background:var(--dfy-p-input); color:var(--dfy-p-text); border-radius:999px;
+    padding:7px 13px; font-size:12px; outline:none; font-family:inherit;
+    transition:border-color .18s ease;
+  }
+  #dfy-phrases .dfy-p-search::placeholder{ color:var(--dfy-p-sub); }
+  #dfy-phrases .dfy-p-search:focus{ border-color:var(--dfy-p-focus); }
+  #dfy-phrases .dfy-p-add{
+    appearance:none; flex:none; border:none;
+    background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text);
+    padding:7px 12px; border-radius:999px; font-size:12px; font-weight:600;
+    cursor:pointer; font-family:inherit; transition:opacity .18s ease, transform .12s ease;
+  }
+  #dfy-phrases .dfy-p-add:hover{ opacity:.88; }
+  #dfy-phrases .dfy-p-add:active{ transform:scale(.97); }
+  #dfy-phrases .dfy-p-close,#dfy-pi .dfy-pi-close{
+    appearance:none; flex:none; border:1px solid var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    width:28px; height:28px; border-radius:999px; font-size:15px;
+    line-height:1; cursor:pointer; font-family:inherit; padding:0;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-phrases .dfy-p-close:hover,#dfy-pi .dfy-pi-close:hover{
+    background:var(--dfy-p-item-hover); color:var(--dfy-p-text);
+  }
+  #dfy-phrases .dfy-p-hint{ padding:0 16px 6px; color:var(--dfy-p-sub); font-size:11px; flex:none; }
+  #dfy-phrases .dfy-p-list{ overflow-y:auto; padding:2px 10px 12px; }
+  #dfy-phrases .dfy-p-item{
+    display:flex; gap:8px; align-items:flex-start; padding:9px 11px; margin:5px 0;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); border-radius:14px;
+    cursor:pointer; transition:background .18s ease;
+  }
+  #dfy-phrases .dfy-p-item:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-phrases .dfy-p-main{ flex:1; min-width:0; }
+  #dfy-phrases .dfy-p-name{ font-weight:600; font-size:13px; margin-bottom:2px; }
+  #dfy-phrases .dfy-p-body{
+    color:var(--dfy-p-sub); font-size:12px; line-height:1.45; white-space:pre-wrap;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  #dfy-phrases .dfy-p-acts{ display:flex; flex-direction:column; gap:4px; flex:none; }
+  #dfy-phrases .dfy-p-acts button{
+    appearance:none; border:1px solid var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    padding:2px 9px; border-radius:999px; font-size:11px;
+    cursor:pointer; font-family:inherit; white-space:nowrap;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-phrases .dfy-p-acts button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
+  #dfy-phrases .dfy-p-acts button.dfy-p-del:hover{ color:#d64545; }
+  #dfy-phrases .dfy-p-empty{ padding:18px; text-align:center; color:var(--dfy-p-sub); font-size:12px; }
+  #dfy-phrases .dfy-p-form{
+    display:none; flex-direction:column; gap:8px; padding:11px 14px 13px; flex:none;
+    border-top:1px solid var(--dfy-p-line);
+  }
+  #dfy-phrases .dfy-p-form.dfy-show{ display:flex; }
+  #dfy-phrases .dfy-p-form input,#dfy-phrases .dfy-p-form textarea{
+    box-sizing:border-box; width:100%; border:1px solid var(--dfy-p-line);
+    background:var(--dfy-p-input); color:var(--dfy-p-text); border-radius:11px;
+    padding:8px 11px; font-size:13px; outline:none; font-family:inherit; resize:vertical;
+    transition:border-color .18s ease;
+  }
+  #dfy-phrases .dfy-p-form input:focus,#dfy-phrases .dfy-p-form textarea:focus{
+    border-color:var(--dfy-p-focus);
+  }
+  #dfy-phrases .dfy-p-form-btns{ display:flex; gap:8px; justify-content:flex-end; }
+  #dfy-phrases .dfy-p-form-btns button{
+    appearance:none; padding:7px 15px; border-radius:999px;
+    font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
+    transition:opacity .18s ease, background .18s ease, transform .12s ease;
+  }
+  #dfy-phrases .dfy-p-form-btns button:active{ transform:scale(.97); }
+  #dfy-phrases .dfy-p-save{
+    border:none; background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text);
+  }
+  #dfy-phrases .dfy-p-save:hover{ opacity:.88; }
+  #dfy-phrases .dfy-p-cancel{
+    color:var(--dfy-p-sub); border:1px solid var(--dfy-p-line); background:transparent;
+  }
+  #dfy-phrases .dfy-p-cancel:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
+  #dfy-pi .dfy-pi-head{ display:flex; align-items:center; gap:8px; padding:13px 14px 8px; flex:none; }
+  #dfy-pi .dfy-pi-title{ font-weight:600; font-size:14px; flex:1; }
+  #dfy-pi .dfy-pi-head button{
+    appearance:none; border:1px solid var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    padding:6px 11px; border-radius:999px; font-size:12px;
+    font-weight:500; cursor:pointer; font-family:inherit;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-pi .dfy-pi-head button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
+  #dfy-pi .dfy-pi-close{ width:28px; height:28px; padding:0 !important; font-size:15px !important; }
+  #dfy-pi .dfy-pi-scroll{ overflow-y:auto; padding:2px 14px 13px; }
+  #dfy-pi .dfy-pi-sec{
+    font-weight:600; font-size:11px; color:var(--dfy-p-sub);
+    margin:13px 0 6px; letter-spacing:.08em;
+  }
+  #dfy-pi .dfy-pi-grid{ display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  #dfy-pi label{ display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--dfy-p-sub); }
+  #dfy-pi label.dfy-pi-wide{ grid-column:1 / -1; }
+  #dfy-pi input,#dfy-pi textarea,#dfy-pi select{
+    box-sizing:border-box; width:100%; border:1px solid var(--dfy-p-line);
+    background:var(--dfy-p-input); color:var(--dfy-p-text); border-radius:10px;
+    padding:7px 10px; font-size:12.5px; outline:none; font-family:inherit; resize:vertical;
+    transition:border-color .18s ease;
+  }
+  #dfy-pi input:focus,#dfy-pi textarea:focus,#dfy-pi select:focus{
+    border-color:var(--dfy-p-focus);
+  }
+  #dfy-pi .dfy-pi-item{
+    display:grid; grid-template-columns:1.25fr 1.1fr .8fr .55fr .75fr 26px; gap:5px;
+    padding:8px; margin:6px 0; background:var(--dfy-p-item);
+    border:1px solid var(--dfy-p-line); border-radius:14px;
+    align-items:end;
+  }
+  #dfy-pi .dfy-pi-del{
+    appearance:none; border:1px solid var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    width:26px; height:30px; border-radius:9px; cursor:pointer;
+    font-family:inherit; transition:background .18s ease, color .18s ease;
+  }
+  #dfy-pi .dfy-pi-del:hover{ background:var(--dfy-p-item-hover); color:#d64545; }
+  #dfy-pi .dfy-pi-additem{
+    appearance:none; border:1px dashed var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    padding:6px 12px; border-radius:999px; font-size:12px; font-weight:500;
+    cursor:pointer; font-family:inherit;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-pi .dfy-pi-additem:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
+  #dfy-pi .dfy-pi-totals{
+    display:flex; gap:14px; flex-wrap:wrap; padding:10px 12px; margin-top:10px;
+    background:var(--dfy-p-item);
+    border:1px solid var(--dfy-p-line); border-radius:14px;
+    font-size:12.5px; color:var(--dfy-p-sub);
+  }
+  #dfy-pi .dfy-pi-totals b{ color:var(--dfy-p-text); font-variant-numeric:tabular-nums; }
+  #dfy-pi .dfy-pi-actions{
+    display:flex; gap:7px; flex-wrap:wrap; padding:11px 14px 13px; flex:none;
+    border-top:1px solid var(--dfy-p-line);
+  }
+  #dfy-pi .dfy-pi-actions button{
+    appearance:none; padding:8px 14px; border-radius:999px;
+    font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
+    transition:opacity .18s ease, background .18s ease, transform .12s ease;
+  }
+  #dfy-pi .dfy-pi-actions button:active{ transform:scale(.97); }
+  #dfy-pi .dfy-pi-primary{
+    border:none; background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text);
+  }
+  #dfy-pi .dfy-pi-primary:hover{ opacity:.88; }
+  #dfy-pi .dfy-pi-ghost{
+    color:var(--dfy-p-text); border:1px solid var(--dfy-p-line); background:transparent;
+  }
+  #dfy-pi .dfy-pi-ghost:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-pi .dfy-pi-history{ display:none; overflow-y:auto; padding:2px 14px 13px; }
+  #dfy-pi.dfy-pi-hist .dfy-pi-scroll,#dfy-pi.dfy-pi-hist .dfy-pi-actions{ display:none; }
+  #dfy-pi.dfy-pi-hist .dfy-pi-history{ display:block; }
+  #dfy-pi .dfy-pi-hitem{
+    display:flex; gap:8px; align-items:center; padding:9px 11px; margin:6px 0;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); border-radius:14px;
+    transition:background .18s ease;
+  }
+  #dfy-pi .dfy-pi-hitem:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-pi .dfy-pi-hmain{ flex:1; min-width:0; }
+  #dfy-pi .dfy-pi-hname{ font-weight:600; font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #dfy-pi .dfy-pi-hsub{ color:var(--dfy-p-sub); font-size:11.5px; }
+  #dfy-pi .dfy-pi-hitem button{
+    appearance:none; border:1px solid var(--dfy-p-line);
+    background:transparent; color:var(--dfy-p-sub);
+    padding:3px 10px; border-radius:999px; font-size:11px;
+    cursor:pointer; font-family:inherit;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-pi .dfy-pi-hitem button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
+  @media (max-width:560px){ #dfy-pi .dfy-pi-grid{ grid-template-columns:1fr; }
+    #dfy-pi .dfy-pi-item{ grid-template-columns:1fr 1fr 26px; } }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    #dfy-toolbar{ background:rgba(28,28,30,.94); }
+    #dfy-toolbar[data-dfy-theme="light"]{ background:rgba(250,250,252,.96); }
+    #dfy-phrases,#dfy-pi{ background:rgba(28,28,30,.97); }
+    #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"]{ background:rgba(250,250,252,.98); }
+    #dfy-toast{ background:rgba(28,28,30,.95); }
+    #dfy-update-progress{ background:rgba(28,28,30,.96); }
+    #dfy-update-progress[data-dfy-theme="light"]{ background:rgba(250,250,252,.98); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress,.dfy-translation,.dfy-voice-out{ animation:none; }
+    #dfy-toolbar button,#dfy-phrases button,#dfy-pi button{ transition:none; }
+    #dfy-toolbar::before{ animation:none; }
+  }
+
+`;
+  function ensureStyle() {
+    if (document.getElementById('dfy-style')) return;
+    const st = document.createElement('style');
+    st.id = 'dfy-style';
+    st.textContent = DFY_CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+  // 按元素实际底色亮度判深/浅（WhatsApp 主题不一定跟系统走）
+  function themeOf(el) {
+    for (let cur = el; cur; cur = cur.parentElement) {
+      const m = (getComputedStyle(cur).backgroundColor || '')
+        .match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (m && (m[4] === undefined || +m[4] > 0.05)) {
+        const lum = 0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3];
+        return lum < 128 ? 'dark' : 'light';
+      }
+    }
+    return 'dark';
+  }
+  const DFY_ICON_SWAP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3"/><path d="M20 17H7l3 3"/></svg>';
+  const DFY_ICON_SPEAKER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>';
+
+  const cache = new Map();       // key -> 译文
+  const pending = new Map();     // key -> Promise（同文只请求一次）
+  const failInfo = new Map();    // key -> {n, next} 失败退避，不反复请求
+  const rowHash = new WeakMap(); // row -> 已处理正文hash
+  const hashOf = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + t.length; };
+  // sessionStorage 缓存：页面刷新/虚拟列表重渲染后同步命中，不再请求、不再闪
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('dfyCacheV23') || '{}');
+    Object.entries(saved).slice(-300).forEach(([k, v]) => cache.set(k, v));
+  } catch (e) { /* ignore */ }
+  let saveTimer = null;
+  function persistCache() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      try { sessionStorage.setItem('dfyCacheV23', JSON.stringify(Object.fromEntries([...cache].slice(-300)))); } catch (e) { /* ignore */ }
+    }, 1000);
+  }
+  const normalizeZh = (t) => (t || '').split('\n').map((l) => l.trim()).join('\n')
+    .replace(/\n{2,}/g, '\n').trim(); // 折叠空行，保留段落换行，消除大间距
+  let autoTranslate = true;
+  try { autoTranslate = localStorage.getItem('dfyAutoTranslate') !== '0'; } catch (e) { /* ignore */ }
+  const applyAutoClass = () => { if (document.body) document.body.classList.toggle('dfy-auto-off', !autoTranslate); };
+  if (document.body) applyAutoClass(); else document.addEventListener('DOMContentLoaded', applyAutoClass);
+  let translateMine = true;
+  try { translateMine = localStorage.getItem('dfyTranslateMine') !== '0'; } catch (e) { /* ignore */ }
+  const applyMineClass = () => { if (document.body) document.body.classList.toggle('dfy-mine-off', !translateMine); };
+  if (document.body) applyMineClass(); else document.addEventListener('DOMContentLoaded', applyMineClass);
+  let outLang = 'ru';
+  try { outLang = localStorage.getItem('dfyOutLang') || 'ru'; } catch (e) { /* ignore */ }
+
+  const isChinese = (t) => ((t.match(/[\u4e00-\u9fff]/g) || []).length) / Math.max(t.length, 1) > 0.3;
+  const skipText = (t) => /^https?:\/\/\S+$/.test(t) || !/[\p{L}]/u.test(t);
+  const guessLang = (t) => (/[\u0400-\u04ff]/.test(t) ? 'ru' : 'en');
+
+  async function fetchText(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.text();
+  }
+  async function viaGoogle(text, sl, tl) {
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl +
+      '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(text);
+    const data = JSON.parse(await fetchText(url));
+    const out = data[0].map((s) => s[0]).join('').trim();
+    if (!out) throw new Error('empty');
+    return out;
+  }
+  function chunkText(text) {
+    const parts = []; let cur = '';
+    for (const seg of text.split(/(?<=[.!?。！？\n])\s*/)) {
+      if ((cur + seg).length > 180 && cur) { parts.push(cur); cur = seg; }
+      else cur += (cur ? ' ' : '') + seg;
+      while (cur.length > 180) { parts.push(cur.slice(0, 180)); cur = cur.slice(180); }
+    }
+    if (cur) parts.push(cur);
+    return parts;
+  }
+  async function viaBackup(text, sl, tl) {
+    const src = sl === 'auto' ? guessLang(text) : sl;
+    const outs = [];
+    for (const part of chunkText(text)) {
+      const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(part) +
+        '&langpair=' + src + '%7C' + tl;
+      const data = JSON.parse(await fetchText(url));
+      const t = ((data.responseData || {}).translatedText || '').trim();
+      if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID/i.test(t)) throw new Error('backup bad');
+      outs.push(t);
+    }
+    return outs.join(' ');
+  }
+  function translate(text, sl, tl) {
+    const key = sl + '>' + tl + ':' + hashOf(text);
+    if (cache.has(key)) return Promise.resolve(cache.get(key));
+    if (pending.has(key)) return pending.get(key);
+    const f = failInfo.get(key);
+    if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
+    const job = (async () => {
+      let out;
+      try { out = await viaGoogle(text, sl, tl); }
+      catch (e) { out = await viaBackup(text, sl, tl); }
+      out = normalizeZh(out);
+      cache.set(key, out); persistCache();
+      return out;
+    })();
+    pending.set(key, job);
+    job.then(() => pending.delete(key), () => {
+      pending.delete(key);
+      const n = ((failInfo.get(key) || {}).n || 0) + 1;
+      failInfo.set(key, { n, next: Date.now() + n * 15000 });
+    });
+    return job;
+  }
+  const cachedZh = (text) => cache.get('auto>zh-CN:' + hashOf(text));
+
+  // ---------- 消息行定位（多重兜底） ----------
+  function mainRoot() { return document.querySelector('#main') || document.body; }
+
+  function rowOf(el) {
+    if (!el) return null;
+    return el.closest('[data-id]') || el.closest('.message-in,.message-out') ||
+      el.closest('[role="row"]') || null;
+  }
+  function isOutgoing(row) {
+    if (!row) return false;
+    // data-id：行本身、祖先行、或行内后代任一处
+    const idEls = [row, row.closest && row.closest('[data-id]'),
+      row.querySelector && row.querySelector('[data-id]')].filter(Boolean);
+    for (const el of idEls) {
+      const id = el.getAttribute && el.getAttribute('data-id');
+      if (id && /^true[_-]/.test(id)) return true;
+      if (id && /^false[_-]/.test(id)) return false;
+    }
+    if (row.classList && row.classList.contains('message-out')) return true;
+    if (row.classList && row.classList.contains('message-in')) return false;
+    if (row.querySelector && row.querySelector('.message-out')) return true;
+    const pre = row.querySelector && row.querySelector('[data-pre-plain-text]');
+    if (pre) {
+      const v = pre.getAttribute('data-pre-plain-text') || '';
+      if (/\]\s*(你|You|Вы)\s*[:：]/.test(v)) return true;
+    }
+    // 已送达/已读勾只出现在自己发的消息上（图标名+无障碍标签都查）
+    if (row.querySelector && row.querySelector(
+      '[data-icon="msg-dblcheck"],[data-icon="msg-check"],[data-icon="msg-time"],' +
+      '[data-icon*="dblcheck"],[aria-label*="已读"],[aria-label*="已送达"],' +
+      '[aria-label*="已发送"],[aria-label*="Read"],[aria-label*="Delivered"]')) return true;
+    // 气泡定位：从正文元素一路向上走到行（含行本身），逐层查对齐与底色。
+    // v2.2 只从 .copyable-text 查4层且遇灰就 return false：copyable-text 本身常透明、
+    // 真正绿底在更外层气泡 div 上，4层内先撞到灰色祖先就误判对方。v2.3 走完整条链，
+    // 绿底优先于灰底（任一层绿=自己），且排除自家译文块的绿底干扰。
+    const textEl = row.querySelector &&
+      (row.querySelector('span.selectable-text,.selectable-text,.copyable-text') || row.firstElementChild);
+    let bubble = null;
+    let sawGrey = false;
+    for (let cur = textEl; cur; cur = cur.parentElement) {
+      if (cur.classList && cur.classList.contains('dfy-translation')) { /* 跳过自家块 */ }
+      else {
+        const cs = getComputedStyle(cur);
+        if (cs.alignSelf === 'flex-end' || cs.justifyContent === 'flex-end' ||
+            cs.marginLeft === 'auto') return true;
+        const m = (cs.backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (m && (m[4] === undefined || +m[4] > 0.05)) {
+          const r = +m[1], g = +m[2], b = +m[3];
+          if (g > r + 10 && g >= b - 4) { bubble = cur; return true; } // 绿底=自己
+          if (Math.abs(r - g) < 14 && Math.abs(g - b) < 18) { sawGrey = true; if (!bubble) bubble = cur; }
+        }
+      }
+      if (cur === row) break;
+    }
+    // 几何兜底：气泡明显靠右=自己，靠左=对方（全宽系统消息不判）
+    const geoEl = bubble || textEl;
+    if (geoEl && row.getBoundingClientRect) {
+      const rr = row.getBoundingClientRect(), br = geoEl.getBoundingClientRect();
+      if (rr.width > 0 && br.width > 0 && br.width < rr.width * 0.88) {
+        const leftGap = br.left - rr.left, rightGap = rr.right - br.right;
+        if (rightGap + 24 < leftGap) return true;
+        if (leftGap + 24 < rightGap) return false;
+      }
+    }
+    if (sawGrey) return false;
+    return false; // 仍判不出当来信（宁多译不漏译），但上面任一自己信号已足够强
+  }
+
+  function cleanText(t) {
+    let s = (t || '').replace(/\u200e|\u200f/g, '').trim();
+    s = s.replace(/^(你|You|Вы)\s*[:：]\s*/, '');                 // 无障碍前缀
+    s = s.replace(/^\+?[\d][\d\s\-()]{5,}\s*[:：]\s*/, '');        // “号码：”前缀
+    s = s.replace(/\s*\d{1,2}:\d{2}(\s?[AP]M)?\s*$/i, '');         // 尾部时间戳
+    s = s.split(/\n\s*(译|译文|中文翻译)\s*[:：]/)[0];              // 截掉混入的译文段，绝不再译译文
+    s = s.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim(); // 规范化空白，缓存key稳定
+    return s;
+  }
+  const isJunk = (s) =>
+    !s || s.length < 2 || /^\d{1,2}:\d{2}(\s?[AP]M)?$/i.test(s) ||
+    /^\d+:\d{2}$/.test(s) || /^[\d\s.,:%+\-/()]+$/.test(s);
+
+  // 从气泡里抽正文：selectable-text -> copyable-text 内的 span[dir] -> 最长文本节点
+  const inQuote = (el) => !!(el.closest &&
+    el.closest('[data-testid*="quoted" i],[data-testid*="quote" i],.quoted-mention'));
+  function extractText(row) {
+    // 克隆行后剥掉一切译文块再抽正文：自家 .dfy-translation、语音块、工具栏，
+    // 以及别家扩展注入的以“译：/译文：”开头的节点。原文里混进译文是
+    // “越译越大/措辞一直变”的根源，必须在抽取层断掉。
+    const clone = row.cloneNode(true);
+    clone.querySelectorAll('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi').forEach((n) => n.remove());
+    clone.querySelectorAll('div,span,p').forEach((n) => {
+      const t = (n.textContent || '').trim();
+      if (/^(译|译文)\s*[:：]/.test(t) && n.children.length === 0) n.remove();
+    });
+    const candidates = [];
+    clone.querySelectorAll('span.selectable-text, .selectable-text').forEach((el) => {
+      if (!inQuote(el)) candidates.push(cleanText(el.textContent));
+    });
+    const goodSel = candidates.filter((t) => !isJunk(t));
+    if (goodSel.length > 1) return { text: goodSel[goodSel.length - 1] }; // 引用后正文
+    if (!goodSel.length) {
+      clone.querySelectorAll('.copyable-text span[dir], span[dir="ltr"], span[dir="rtl"], span[dir="auto"]').forEach((el) => {
+        if (el.closest('button') || inQuote(el)) return;
+        candidates.push(cleanText(el.textContent));
+      });
+    }
+    if (!candidates.some((t) => !isJunk(t))) {
+      const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const p = node.parentElement;
+        if (!p || p.closest('button,script,style') || inQuote(p)) continue;
+        const text = cleanText(node.textContent);
+        if (!isJunk(text)) candidates.push(text);
+      }
+    }
+    const good = candidates.filter((t) => !isJunk(t));
+    if (!good.length) return null;
+    good.sort((a, b) => b.length - a.length);
+    return { text: good[0] };
+  }
+  function insertAnchor(row) {
+    // 带引用回复时第一个 selectable-text 在引用框里，译文挂进去会被引用区截断/隐藏
+    // (v2.3 实测)。只认引用框外的正文，取最后一个(正文在引用之后，与 extractText 一致)；
+    // 兜底的 copyable-text 同样排除引用框内的，实在找不到才挂行尾。
+    const els = [...row.querySelectorAll('span.selectable-text,.selectable-text')]
+      .filter((el) => !inQuote(el));
+    const el = els[els.length - 1];
+    if (el) {
+      const anchor = el.closest('.copyable-text') || el.parentElement;
+      if (anchor && !inQuote(anchor)) return anchor;
+    }
+    const copyable = [...row.querySelectorAll('.copyable-text')].filter((el) => !inQuote(el));
+    return copyable[copyable.length - 1] || row.firstElementChild || row;
+  }
+
+  function collectRows() {
+    const root = mainRoot();
+    const rows = new Set();
+    root.querySelectorAll('[data-id]').forEach((el) => {
+      const id = el.getAttribute('data-id') || '';
+      if (/^(true|false)[_-]/.test(id) || id.includes('@')) rows.add(el);
+    });
+    root.querySelectorAll('.message-in,.message-out').forEach((el) => rows.add(el));
+    root.querySelectorAll('.copyable-text[data-pre-plain-text], span.selectable-text').forEach((el) => {
+      const r = rowOf(el) || el.parentElement;
+      if (r) rows.add(r);
+    });
+    // 排除标题栏（群成员名单）和输入区，避免误译/误加按钮
+    rows.forEach((r) => { if (r.closest && r.closest('header,footer')) rows.delete(r); });
+    // 去嵌套：同一气泡被 [data-id]/.message-*/父级兜底重复收集时只留最外层，
+    // 否则每层各插一个译文块、互相把对方译文当原文（越叠越大）。
+    const list = [...rows];
+    const outer = list.filter((r) => !list.some((o) => o !== r && o.contains && o.contains(r)));
+    // 只处理视口及上下各一屏内的行，减少扫描与重排
+    const vh = window.innerHeight || 800;
+    return new Set(outer.filter((r) => {
+      const rect = r.getBoundingClientRect && r.getBoundingClientRect();
+      return !rect || (rect.bottom > -vh && rect.top < vh * 2);
+    }));
+  }
+
+  // ---------- 1) 来信文字实时翻译 ----------
+  function insertTranslation(row, text, zh, mine) {
+    const hash = hashOf(text);
+    // 每行最多一个译文块：插入前清掉全部旧块（含旧版/重复插入的）
+    row.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
+    if (!zh || zh === text) return;
+    ensureStyle();
+    const div = document.createElement('div');
+    div.className = 'dfy-translation';
+    div.dataset.dfyHash = hash;
+    div.dataset.dfyMine = mine ? '1' : '0';
+    div.dataset.dfyTheme = themeOf(row);
+    const chip = document.createElement('span');
+    chip.className = 'dfy-chip';
+    chip.textContent = '译';
+    const body = document.createElement('span');
+    body.textContent = normalizeZh(zh);
+    div.append(chip, body);
+    insertAnchor(row).appendChild(div);
+    row.dataset.dfyDone = hash; // 标记完成：同hash永不重请求/重排
+    rowHash.set(row, hash);
+  }
+  function processRow(row) {
+    if (row.closest && row.closest('header,footer')) return;
+    const mine = isOutgoing(row);
+    if (mine && !translateMine) {
+      row.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
+      delete row.dataset.dfyDone;
+      return;
+    }
+    const found = extractText(row);
+    if (!found) return;
+    const text = found.text;
+    // 已带中文翻译、或以中文为主：不译（防俄文+中文翻译的自发消息被反复追加）
+    if (/中文翻译\s*[:：]/.test(text) || isChinese(text) || skipText(text)) {
+      row.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
+      return;
+    }
+    const hash = hashOf(text);
+    const blocks = row.querySelectorAll('.dfy-translation');
+    if (row.dataset.dfyDone === hash) {
+      // 已完成同文：绝不重请求。块被 WA 重渲染冲掉时只从缓存补回；重复块只留一个。
+      if (blocks.length > 1) [...blocks].slice(1).forEach((n) => n.remove());
+      else if (blocks.length === 0) {
+        const hit = cachedZh(text);
+        if (hit) insertTranslation(row, text, hit, mine);
+      }
+      return;
+    }
+    if (blocks.length === 1 && blocks[0].dataset.dfyHash === hash) {
+      blocks[0].dataset.dfyMine = mine ? '1' : '0';
+      row.dataset.dfyDone = hash; rowHash.set(row, hash); return; // 收养已有块
+    }
+    // 缓存优先（含 sessionStorage 恢复的）：命中同步插入，零请求、措辞不变
+    const hit = cachedZh(text);
+    if (hit) { insertTranslation(row, text, hit, mine); return; }
+    if (row.dataset.dfyPending === hash) return; // 同行同文请求中，不重复发
+    row.dataset.dfyPending = hash;
+    translate(text, 'auto', 'zh-CN').then((zh) => {
+      delete row.dataset.dfyPending;
+      const now = extractText(row); // 行被虚拟列表复用给别的消息时不插入
+      if (!now || hashOf(now.text) !== hash || (!translateMine && isOutgoing(row))) return;
+      insertTranslation(row, text, zh, mine);
+    }).catch(() => { delete row.dataset.dfyPending; /* failInfo退避控制重试 */ });
+  }
+
+  // ---------- 3) 语音消息按钮 ----------
+  // v2.7 语音抓取：WhatsApp Web 播放语音时，解密后的音频常只存在于页面 JS 的
+  // Audio 对象 / blob: URL 里，气泡 DOM 里未必有 <audio>（v2.6 只查 DOM 所以抓不到）。
+  // 扩展版由 manifest 的 MAIN world 脚本 page-hook.js 在页面世界 hook
+  // URL.createObjectURL / HTMLMediaElement.play / window.Audio，内容脚本经
+  // postMessage 向它要音频；Tampermonkey 版本身就在页面世界，直接注入同一段钩子。
+  // 限制（如实）：钩子必须在播放/解密之前装好（document_start）；若 WhatsApp 改用
+  // WebAudio/MediaSource 流式解码且不产生 blob，仍可能抓不到，此时给下载/转发兜底。
+  // 转写在本地助手 127.0.0.1:8765，助手必须和浏览器同一台电脑（Windows 双击
+  // helper/启动语音助手.bat），没开时明确提示，不假装翻译。
+  //__DFY_PAGE_HOOK_START__
+  function dfyPageHookMain() {
+    if (window.__dfyPageHookInstalled) return;
+    window.__dfyPageHookInstalled = true;
+    var captures = []; // {id, src, blob, type, time, duration, size}
+    var seq = 0;
+    function meta(c) {
+      return { id: c.id, src: c.src || '', type: c.type || '', time: c.time,
+               lastPlay: c.lastPlay || 0,
+               duration: c.duration || 0, size: c.size || 0 };
+    }
+    function addCapture(part) {
+      // 同一 src/blob 去重。v3.3.1：绝不刷新创建时间——旧捕获被 play/loadedmetadata
+      // 碰一下就变“最新”，正是多条语音串成同一条转写的根源；播放时刻单独记 lastPlay。
+      for (var i = 0; i < captures.length; i++) {
+        var c = captures[i];
+        if ((part.src && c.src === part.src) || (part.blob && c.blob === part.blob)) {
+          if (part.duration) c.duration = part.duration;
+          if (part.blob && !c.blob) { c.blob = part.blob; c.size = part.blob.size; c.type = part.blob.type || c.type; }
+          if (part.play) c.lastPlay = Date.now();
+          return c;
+        }
+      }
+      var cap = { id: ++seq, src: part.src || '', blob: part.blob || null,
+                  type: part.type || (part.blob && part.blob.type) || '',
+                  time: Date.now(), lastPlay: part.play ? Date.now() : 0, duration: part.duration || 0,
+                  size: part.size || (part.blob ? part.blob.size : 0) };
+      captures.push(cap);
+      if (captures.length > 12) captures.splice(0, captures.length - 12);
+      try { window.postMessage({ __dfy: 'captured', meta: meta(cap) }, location.origin); } catch (e) { /* ignore */ }
+      return cap;
+    }
+    // 1) 解密后建 blob URL 的那一刻直接留住 Blob 本体（最可靠）
+    try {
+      var origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = function (obj) {
+        var url = origCreate(obj);
+        try {
+          if (obj instanceof Blob && (!obj.type || /^audio\//.test(obj.type)) && obj.size > 1024) {
+            addCapture({ src: url, blob: obj });
+          }
+        } catch (e) { /* ignore */ }
+        return url;
+      };
+    } catch (e) { /* ignore */ }
+    // 2) 任何 media 元素 play() 时记录 src（包括不在 DOM 里的 detached Audio）
+    function watchMedia(el) {
+      if (!el || el.__dfyWatched) return;
+      try { el.__dfyWatched = true; } catch (e) { return; }
+      var record = function (isPlay) {
+        var src = el.currentSrc || el.src || '';
+        if (src) addCapture({ src: src, play: !!isPlay, duration: isFinite(el.duration) ? el.duration : 0 });
+      };
+      el.addEventListener('loadedmetadata', function () { record(false); });
+      el.addEventListener('play', function () { record(true); });
+      record();
+    }
+    try {
+      var origPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () { watchMedia(this); return origPlay.apply(this, arguments); };
+    } catch (e) { /* ignore */ }
+    try {
+      var OrigAudio = window.Audio;
+      var AudioProxy = function (src) {
+        var el = src ? new OrigAudio(src) : new OrigAudio();
+        watchMedia(el);
+        return el;
+      };
+      AudioProxy.prototype = OrigAudio.prototype;
+      window.Audio = AudioProxy;
+    } catch (e) { /* ignore */ }
+    // 3) DOM 里出现的 <audio> 也盯住
+    try {
+      var mo = new MutationObserver(function () {
+        document.querySelectorAll('audio').forEach(watchMedia);
+      });
+      var startMo = function () { if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true }); };
+      if (document.documentElement) startMo(); else document.addEventListener('DOMContentLoaded', startMo);
+    } catch (e) { /* ignore */ }
+    function blobToB64(blob) {
+      return blob.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf), bin = '', CH = 0x8000;
+        for (var i = 0; i < bytes.length; i += CH) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+        }
+        return btoa(bin);
+      });
+    }
+    window.addEventListener('message', function (ev) {
+      if (ev.source !== window || !ev.data || ev.data.__dfy !== 'req') return;
+      var reply = function (payload) {
+        payload.__dfy = 'res'; payload.id = ev.data.id;
+        window.postMessage(payload, location.origin);
+      };
+      if (ev.data.cmd === 'list') { reply({ ok: true, captures: captures.map(meta) }); return; }
+      if (ev.data.cmd === 'pauseAll') {
+        document.querySelectorAll('audio').forEach(function (a) { try { a.pause(); } catch (e) { /* ignore */ } });
+        reply({ ok: true }); return;
+      }
+      if (ev.data.cmd === 'get') {
+        var cap = null;
+        for (var i = 0; i < captures.length; i++) if (captures[i].id === ev.data.captureId) cap = captures[i];
+        if (!cap) { reply({ ok: false, error: 'capture gone' }); return; }
+        var getBlob = cap.blob ? Promise.resolve(cap.blob)
+          : fetch(cap.src).then(function (r) { if (!r.ok) throw new Error('fetch ' + r.status); return r.blob(); });
+        getBlob.then(function (blob) {
+          if (blob.size > 25 * 1024 * 1024) throw new Error('too large');
+          return blobToB64(blob).then(function (b64) {
+            reply({ ok: true, b64: b64, type: blob.type || cap.type || 'audio/ogg', size: blob.size });
+          });
+        }).catch(function (e) { reply({ ok: false, error: String(e && e.message || e) }); });
+      }
+    });
+  }
+  //__DFY_PAGE_HOOK_END__
+  // 扩展版 MAIN world 脚本已装钩子时这里 ping 得到回应；Tampermonkey 版无回应则内联注入。
+  let dfyHookReady = false;
+  const dfyPending = new Map();
+  const dfyCaptureWaiters = new Set(); // 钩子抓到新音频时唤醒 grab 循环，不用干等轮询
+  let dfyReqSeq = 0;
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window || !ev.data) return;
+    if (ev.data.__dfy === 'captured') {
+      dfyHookReady = true;
+      dfyCaptureWaiters.forEach((w) => w());
+      return;
+    }
+    if (ev.data.__dfy !== 'res') return;
+    dfyHookReady = true;
+    const p = dfyPending.get(ev.data.id);
+    if (p) { dfyPending.delete(ev.data.id); p(ev.data); }
+  });
+  function waitCaptureEvent(ms) {
+    return new Promise((resolve) => {
+      const w = () => { clearTimeout(t); dfyCaptureWaiters.delete(w); resolve(); };
+      const t = setTimeout(w, ms);
+      dfyCaptureWaiters.add(w);
+    });
+  }
+  function dfyHookRequest(cmd, extra, timeoutMs) {
+    return new Promise((resolve) => {
+      const id = 'dfy' + (++dfyReqSeq) + '_' + Date.now();
+      const timer = setTimeout(() => { dfyPending.delete(id); resolve(null); }, timeoutMs || 3000);
+      dfyPending.set(id, (data) => { clearTimeout(timer); resolve(data); });
+      window.postMessage(Object.assign({ __dfy: 'req', id, cmd }, extra || {}), location.origin);
+    });
+  }
+  (async () => {
+    const pong = await dfyHookRequest('list', null, 800);
+    if (!pong) {
+      // 页面世界没有钩子（Tampermonkey 版）：内联注入同一段函数。
+      // 扩展版若走到这里说明 MAIN world 脚本没生效，内联注入可能被页面 CSP 拦，
+      // 拦了也无妨——抓取时会如实提示并给兜底。
+      try {
+        const s = document.createElement('script');
+        s.textContent = '(' + dfyPageHookMain.toString() + ')();';
+        (document.head || document.documentElement).appendChild(s);
+        s.remove();
+      } catch (e) { /* ignore */ }
+    }
+  })();
+
+  const VOICE_LABEL = /播放语音|播放.*语音留言|play voice|play.*voice message|воспроизвести.*голосов/i;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function findAudioSrc(scope) {
+    const list = (scope || document).querySelectorAll('audio');
+    for (const a of list) {
+      const src = a.currentSrc || a.src || (a.querySelector('source') || {}).src;
+      if (src) return src;
+    }
+    return null;
+  }
+  function rowDurationSec(row) {
+    const slider = row.querySelector('[role="slider"][aria-valuemax],input[type="range"][max]');
+    if (slider) {
+      const mx = parseFloat(slider.getAttribute('aria-valuemax') || slider.getAttribute('max'));
+      if (mx > 0 && mx < 3600) return mx;
+    }
+    const m = (row.innerText || '').match(/\b(\d{1,2}):([0-5]\d)\b/);
+    return m ? (+m[1]) * 60 + (+m[2]) : 0;
+  }
+  function messageIdOf(row) {
+    const els = [row, row.closest && row.closest('[data-id]'),
+      row.querySelector && row.querySelector('[data-id]')].filter(Boolean);
+    for (const el of els) { const id = el.getAttribute && el.getAttribute('data-id'); if (id) return id; }
+    return 'noid';
+  }
+  // v3.3.1 防串话：只认本次点击之后新建、或被本次点击播放的捕获；
+  // 旧版“最近10分钟最新一条”会让所有气泡拿到同一段音频。时长已知且对不上直接排除，
+  // 时长未知先拿来用 blob 元数据时长校验（grabAudioBlob 里），对不上拉黑继续等。
+  function pickCapture(captures, wantDur, clickAt, excludeIds) {
+    if (!captures || !captures.length) return null;
+    const pool = captures
+      .filter((c) => Math.max(c.time || 0, c.lastPlay || 0) >= clickAt - 50)
+      .filter((c) => !excludeIds || !excludeIds.has(c.id))
+      .sort((a, b) => Math.max(a.time, a.lastPlay || 0) - Math.max(b.time, b.lastPlay || 0));
+    if (!pool.length) return null;
+    if (wantDur) {
+      const tol = Math.max(1.6, wantDur * 0.2);
+      const match = pool.find((c) => c.duration && Math.abs(c.duration - wantDur) <= tol);
+      if (match) return match;
+      const unknown = pool.find((c) => !c.duration);
+      return unknown || null; // 已知时长全对不上：宁可等/失败，绝不拿错条
+    }
+    return pool[0];
+  }
+  function blobDurationSec(blob) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const a = new Audio();
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; URL.revokeObjectURL(url); resolve(v); } };
+      const timer = setTimeout(() => finish(0), 700); // v3.4：元数据读不出就靠点击归属，别干等2.5秒
+      a.addEventListener('loadedmetadata', () => {
+        if (isFinite(a.duration) && a.duration > 0) { clearTimeout(timer); finish(a.duration); }
+        else { // ogg 常报 Infinity，seek 到尾部逼出真实时长
+          a.addEventListener('durationchange', () => {
+            if (isFinite(a.duration) && a.duration > 0) { clearTimeout(timer); finish(a.duration); }
+          });
+          try { a.currentTime = 1e7; } catch (e) { clearTimeout(timer); finish(0); }
+        }
+      });
+      a.addEventListener('error', () => { clearTimeout(timer); finish(0); });
+      a.src = url;
+    });
+  }
+  async function durationMatches(blob, wantDur) {
+    if (!wantDur) return true;
+    const d = await blobDurationSec(blob);
+    if (!d) return true; // 元数据读不出时长时靠“点击后捕获+串行队列”保证归属
+    return Math.abs(d - wantDur) <= Math.max(1.6, wantDur * 0.2);
+  }
+  function b64ToBlob(b64, type) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: type || 'audio/ogg' });
+  }
+  async function blobFromCapture(cap) {
+    const res = await dfyHookRequest('get', { captureId: cap.id }, 15000);
+    if (res && res.ok && res.b64) return b64ToBlob(res.b64, res.type);
+    if (cap.src) { // 兜底：内容脚本直接 fetch blob:/https: 地址
+      const r = await fetch(cap.src);
+      if (r.ok) return r.blob();
+    }
+    return null;
+  }
+  async function grabAudioBlob(row, playBtn) {
+    // 调用方 grabQueue 串行执行：同一时刻只点一个气泡的播放，捕获归属才可判定。
+    const wantDur = rowDurationSec(row);
+    if (!playBtn) return null;
+    const label = playBtn.getAttribute('aria-label') || '';
+    if (/暂停|pause|пауза/i.test(label)) { // 正在播：先停，再重新点，制造本次播放事件
+      playBtn.click(); await sleep(80);
+    }
+    const clickAt = Date.now();
+    playBtn.click(); // 只点这一条气泡的播放
+    const rejected = new Set();
+    let blob = null;
+    let domTriedSrc = '';
+    // v3.4 提速：先立刻查一次，之后靠钩子 captured 事件唤醒（兜底120ms轮询），
+    // 总上限约4秒；旧版固定250ms轮询×24轮，多条语音光抓取就排队近一分钟。
+    for (let i = 0; i < 40 && !blob && Date.now() - clickAt < 4500; i++) {
+      if (i > 0) await waitCaptureEvent(120);
+      const list = await dfyHookRequest('list', null, 500);
+      const cap = pickCapture(list && list.captures, wantDur, clickAt, rejected);
+      if (cap) {
+        const b = await blobFromCapture(cap).catch(() => null);
+        if (b && b.size > 1024) {
+          // 捕获时长已与气泡对上（pickCapture 校验过）就不再读 blob 元数据，省一次等待
+          const knownOk = cap.duration && wantDur &&
+            Math.abs(cap.duration - wantDur) <= Math.max(1.6, wantDur * 0.2);
+          if (knownOk || await durationMatches(b, wantDur)) blob = b;
+          else rejected.add(cap.id); // 时长对不上=不是这条，拉黑继续等
+        } else rejected.add(cap.id);
+      }
+      if (!blob && i % 4 === 3) { // DOM 兜底降频：只看本行内的 audio，同一 src 不重复 fetch
+        const src = findAudioSrc(row);
+        if (src && src !== domTriedSrc) {
+          domTriedSrc = src;
+          const r = await fetch(src).catch(() => null);
+          if (r && r.ok) {
+            const b = await r.blob();
+            if (b.size > 1024 && await durationMatches(b, wantDur)) blob = b;
+          }
+        }
+      }
+    }
+    dfyHookRequest('pauseAll', null, 500);
+    document.querySelectorAll('audio').forEach((a) => { try { a.pause(); } catch (e) { /* ignore */ } });
+    return blob;
+  }
+  // 助手请求通道：扩展版经 background service worker 转发（页面 https 直连
+  // http://127.0.0.1 会被 Chrome 私有网络/CORS 拦，SW + host_permissions 不受此限）；
+  // 油猴版无 SW，走页面直连兜底。
+  let helperError = '';
+  function classifyHelperError(e) {
+    const m = String((e && e.message) || e || '');
+    if (/abort|timeout/i.test(m)) return '助手响应超时';
+    if (/receiving end|extension context|message port|no response/i.test(m)) return '扩展后台无响应，请在扩展页点刷新';
+    if (/failed to fetch|networkerror|load failed/i.test(m)) return '连不上 127.0.0.1:8765（助手未响应或被浏览器拦）';
+    return m.slice(0, 80) || '未知错误';
+  }
+  async function blobToBase64(blob) {
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  const HELPER_ROUTES = {
+    health: ['/health', 'GET', 2500],
+    'update-check': ['/update/check', 'GET', 20000],
+    'update-apply': ['/update/apply', 'POST', 180000],
+    'update-status': ['/update/status', 'GET', 5000],
+    transcribe: ['/transcribe', 'POST', 180000],
+  };
+  async function helperRequest(kind, blob, force) {
+    const inExt = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage;
+    if (inExt) {
+      const msg = { type: kind === 'health' ? 'dfy-helper-health'
+        : kind === 'update-check' ? 'dfy-update-check'
+        : kind === 'update-apply' ? 'dfy-update-apply'
+        : kind === 'update-status' ? 'dfy-update-status' : 'dfy-helper-transcribe' };
+      if (force) msg.force = true;
+      if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
+      let resp;
+      try { resp = await chrome.runtime.sendMessage(msg); }
+      catch (e) { throw new Error(classifyHelperError(e)); }
+      if (!resp) throw new Error('扩展后台无响应，请在扩展页点刷新');
+      if (!resp.ok) throw new Error(resp.error || ('助手返回 HTTP ' + resp.status));
+      return resp.data || {};
+    }
+    const route = HELPER_ROUTES[kind] || HELPER_ROUTES.health;
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), route[2]);
+    try {
+      const opts = { method: route[1], signal: ctl.signal };
+      if (kind === 'transcribe') {
+        opts.headers = { 'Content-Type': blob.type || 'audio/ogg' };
+        opts.body = blob;
+      }
+      const r = await fetch('http://127.0.0.1:8765' + route[0] + (force && kind === 'update-check' ? '?force=1&t=' + Date.now() : ''), { cache: 'no-store', ...opts });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ('助手返回 HTTP ' + r.status));
+      return data;
+    } catch (e) { throw new Error(classifyHelperError(e)); }
+    finally { clearTimeout(t); }
+  }
+  // 助手健康状态缓存：开着时语音自动译（像文字一样）；没开时只显示一行小提示，
+  // 每 20 秒悄悄复查，用户双击 bat 开好后自动重试，不用再点。
+  let helperOk = null; // null=未知 true=开着 false=没开
+  let helperModelReady = false;
+  let helperCheckedAt = 0;
+  let helperCheckPromise = null;
+  function helperAlive(force) {
+    const now = Date.now();
+    const ttl = helperOk ? 60000 : 20000;
+    if (!force && helperOk !== null && now - helperCheckedAt < ttl) return Promise.resolve(helperOk);
+    if (helperCheckPromise) return helperCheckPromise;
+    helperCheckPromise = (async () => {
+      let ok = false;
+      try { const h = await helperRequest('health'); ok = true; helperError = ''; helperModelReady = h.model_ready !== false; }
+      catch (e) {
+        ok = false; helperError = classifyHelperError(e);
+        console.warn('[dfy] helper health failed:', helperError, e);
+      }
+      const was = helperOk;
+      helperOk = ok; helperCheckedAt = Date.now(); helperCheckPromise = null;
+      if (ok && was !== true) setTimeout(() => scanVoice(), 0); // 助手刚开好，自动补译
+      return ok;
+    })();
+    return helperCheckPromise;
+  }
+  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/启动语音助手.bat 启动一次就行（后台运行，不用留黑窗口，以后开机自动启动）';
+  function showDownloadFallback(out, blob) {
+    if (!blob) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'voice-message.ogg';
+    a.textContent = '⬇下载语音';
+    a.style.cssText = 'margin-left:8px;color:inherit;opacity:.75;text-decoration:underline;cursor:pointer;white-space:nowrap;';
+    out.appendChild(a);
+  }
+  const voiceEntries = new Set(); // {row, btn, label, out, playBtn}
+  // v3.4 提速：抓音频串行（防抢播放，但每条只点一下+事件唤醒，很快），
+  // 转写最多3条并行（助手 num_workers=3 配合）；同条语音缓存秒出
+  let grabQueue = Promise.resolve();
+  let transcribeSlots = 3; const transcribeWaiters = [];
+  const acquireSlot = () => transcribeSlots > 0 ? (transcribeSlots--, Promise.resolve())
+    : new Promise((r) => transcribeWaiters.push(r));
+  const releaseSlot = () => { const w = transcribeWaiters.shift(); if (w) w(); else transcribeSlots++; };
+  const voiceCache = new Map();
+  try { sessionStorage.removeItem('dfyVoiceCacheV32'); } catch (e) { /* 清旧串话缓存 */ }
+  try { Object.entries(JSON.parse(sessionStorage.getItem('dfyVoiceCacheV331') || '{}')).slice(-100)
+    .forEach(([k, v]) => voiceCache.set(k, v)); } catch (e) { /* ignore */ }
+  async function voiceKey(blob) {
+    try {
+      const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return null; } // 哈希失败就不缓存，绝不用大小当键（会撞）
+  }
+  function saveVoiceCache() {
+    try { sessionStorage.setItem('dfyVoiceCacheV331',
+      JSON.stringify(Object.fromEntries([...voiceCache].slice(-100)))); } catch (e) { /* ignore */ }
+  }
+  function setVoiceOut(out, text, compact) {
+    out.textContent = text;
+    out.classList.toggle('dfy-compact', !!compact);
+    if (compact) out.title = text;
+  }
+  async function transcribeVoice(entry, auto) {
+    const { row, btn, label: btnLabel, out, playBtn } = entry;
+    const wrap = row.querySelector('.dfy-voice-wrap');
+    if (!wrap || wrap.dataset.dfyVoiceState === 'pending' || wrap.dataset.dfyVoiceState === 'done') return;
+    // 先查助手再抓音频：助手没开就不去点播放打扰用户，只留一行提示
+    if (!(await helperAlive(false))) {
+      wrap.dataset.dfyVoiceState = 'hint';
+      setVoiceOut(out, helperHint(), true);
+      return;
+    }
+    wrap.dataset.dfyVoiceState = 'pending';
+    btn.disabled = true;
+    const t0 = Date.now();
+    const stage = (t) => { btnLabel.textContent = t;
+      setVoiceOut(out, t + ' ' + Math.round((Date.now() - t0) / 1000) + 's', true); };
+    stage(helperModelReady ? '排队抓音频…' : '模型预热中…');
+    const timer = setInterval(() => stage(btnLabel.textContent.replace(/…$/, '…')), 1000);
+    const done = () => clearInterval(timer);
+    let blob = null;
+    try { // 抓音频串行，避免多条同时点播放互相干扰
+      const grab = grabQueue.then(() => { stage('抓音频中…'); return grabAudioBlob(row, playBtn); });
+      grabQueue = grab.catch(() => {});
+      blob = await grab;
+    } catch (e) { blob = null; }
+    if (!blob) {
+      done();
+      wrap.dataset.dfyVoiceState = 'failed';
+      setVoiceOut(out, '没抓到音频，先点播放听一遍再点「译语音」', true);
+      btn.disabled = false; btnLabel.textContent = '译语音';
+      return;
+    }
+    try {
+      const sha = await voiceKey(blob);
+      const key = sha ? messageIdOf(row) + ':' + sha : null; // 消息ID+音频SHA256，永不只用时长/大小
+      let hit = key ? voiceCache.get(key) : null;
+      if (!hit) {
+        stage('排队转写…');
+        await acquireSlot();
+        stage('转写中…');
+        let data;
+        try { data = await helperRequest('transcribe', blob); } finally { releaseSlot(); }
+        if (!data.text) throw new Error('empty transcript');
+        stage('翻译中…');
+        const zh = data.zh || await translate(data.text, 'auto', 'zh-CN');
+        hit = { text: data.text, zh };
+        if (key) { voiceCache.set(key, hit); saveVoiceCache(); }
+      }
+      done();
+      setVoiceOut(out, '原文：' + hit.text + '\n译：' + hit.zh, false);
+      wrap.dataset.dfyVoiceState = 'done';
+      btnLabel.textContent = '译语音 ✓'; btn.disabled = false;
+    } catch (e) {
+      done();
+      helperOk = false; helperCheckedAt = Date.now();
+      wrap.dataset.dfyVoiceState = 'hint';
+      helperError = classifyHelperError(e); console.warn('[dfy] transcribe failed:', helperError, e);
+      setVoiceOut(out, '转写失败（' + helperError + '），助手就绪后自动重试', true);
+      showDownloadFallback(out, blob);
+      btn.disabled = false; btnLabel.textContent = '译语音';
+    }
+  }
+  function queueAutoVoice(entry) {
+    const wrap = entry.row.querySelector('.dfy-voice-wrap');
+    if (!wrap || ['pending', 'done', 'failed'].includes(wrap.dataset.dfyVoiceState)) return;
+    if (wrap.dataset.dfyVoiceState === 'hint' && helperOk !== true) return;
+    transcribeVoice(entry, true).catch(() => {}); // 并行由转写槽位(3)限流
+  }
+  function addVoiceButton(row, playBtn) {
+    if (!row || (row.closest && row.closest('header,footer'))) return;
+    if (row.querySelector('.dfy-voice-wrap')) return;
+    ensureStyle();
+    const wrap = document.createElement('div');
+    wrap.className = 'dfy-voice-wrap';
+    const btn = document.createElement('button');
+    btn.className = 'dfy-voice-btn';
+    btn.innerHTML = DFY_ICON_SPEAKER;
+    const btnLabel = document.createElement('span');
+    btnLabel.textContent = '译语音';
+    btn.appendChild(btnLabel);
+    const out = document.createElement('div');
+    out.className = 'dfy-voice-out';
+    const entry = { row, btn, label: btnLabel, out, playBtn };
+    btn.onclick = () => {
+      const w = row.querySelector('.dfy-voice-wrap');
+      if (w && w.dataset.dfyVoiceState !== 'pending' && w.dataset.dfyVoiceState !== 'done') {
+        delete w.dataset.dfyVoiceState; // 手动点：强制重试（含 failed/hint）
+      }
+      helperAlive(true).then(() => transcribeVoice(entry, false));
+    };
+    wrap.append(btn, out);
+    const bubble = row.querySelector('.copyable-text') || row.firstElementChild || row;
+    (bubble.parentElement && bubble !== row ? bubble.parentElement : row).appendChild(wrap);
+    voiceEntries.add(entry);
+    // 助手开着就自动译；没开先一行提示并后台复查（helperAlive 内部节流）
+    helperAlive(false).then((ok) => {
+      if (ok) queueAutoVoice(entry);
+      else if (!wrap.dataset.dfyVoiceState) {
+        wrap.dataset.dfyVoiceState = 'hint';
+        setVoiceOut(out, helperHint(), true);
+      }
+    });
+  }
+  function scanVoice() {
+    const root = mainRoot();
+    const seen = new Set();
+    const consider = (el) => {
+      if (el.closest && el.closest('header,footer')) return; // 输入框麦克风不是语音气泡
+      const row = rowOf(el);
+      if (!row) return; // 只认真正的消息行，不再爬父级误挂
+      if (row && !seen.has(row)) { seen.add(row); addVoiceButton(row, el.tagName === 'BUTTON' ? el : findPlayBtn(row)); }
+    };
+    root.querySelectorAll('button[aria-label], [role="button"][aria-label]').forEach((b) => {
+      if (VOICE_LABEL.test(b.getAttribute('aria-label') || '')) consider(b);
+    });
+    root.querySelectorAll('[data-icon="audio-play"],[data-icon="ptt-play"]').forEach((ic) => {
+      consider(ic.closest('button,[role="button"]') || ic);
+    });
+    root.querySelectorAll('[role="slider"][aria-label], input[type="range"][aria-label]').forEach((s) => {
+      if (/语音|voice|голосов/i.test(s.getAttribute('aria-label') || '')) consider(s);
+    });
+    // 已有语音条目：助手开着就自动补译；没开则节流复查，开好后自动重试
+    voiceEntries.forEach((e) => { if (!e.row.isConnected) voiceEntries.delete(e); });
+    if (voiceEntries.size) {
+      helperAlive(false).then((ok) => { if (ok) voiceEntries.forEach(queueAutoVoice); });
+    }
+  }
+  function findPlayBtn(row) {
+    const btns = row.querySelectorAll('button[aria-label]');
+    for (const b of btns) if (VOICE_LABEL.test(b.getAttribute('aria-label') || '')) return b;
+    return row.querySelector('button');
+  }
+  function climbToBubble(el) {
+    let cur = el;
+    for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
+      cur = cur.parentElement;
+      if (cur && cur.querySelector && cur.querySelector('audio,canvas')) return cur;
+    }
+    return el.parentElement;
+  }
+
+  // ---------- 2) 中文输入 -> 俄文/英文 ----------
+  function getComposer() {
+    return document.querySelector(
+      'footer div[contenteditable="true"][data-tab], footer div[contenteditable="true"], ' +
+      '#main footer [role="textbox"], [role="textbox"][aria-label*="发送的消息"], ' +
+      'div[contenteditable="true"][data-lexical-editor="true"]');
+  }
+  function getFooter() {
+    const c = getComposer();
+    return (c && c.closest('footer')) || document.querySelector('#main footer, footer');
+  }
+  const normCmp = (t) => (t || '').replace(/\u200b/g, '').replace(/\s+/g, ' ').trim();
+  const composerText = (el) => normCmp(el.innerText || el.textContent || '');
+  function selectAllIn(el) {
+    el.focus();
+    try { document.execCommand('selectAll', false, null); } catch (e) { /* ignore */ }
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !el.contains(sel.anchorNode)) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      sel.removeAllRanges(); sel.addRange(range);
+    }
+  }
+  // WhatsApp 输入框是 Lexical 编辑器：直接改 textContent 会被它按内部状态还原
+  // （v2.5 实测：提示“已译好”但中文原样还在）。必须走它认的输入通道，
+  // 每种策略后回读校验，成功才算数；全失败返回 false，调用方如实报错。
+  function setComposerText(el, text) {
+    const want = normCmp(text);
+    const ok = () => composerText(el) === want;
+    const strategies = [
+      () => { selectAllIn(el); document.execCommand('insertText', false, text); },
+      () => { // 先删后插（某些 Lexical 版本对整段替换不处理）
+        selectAllIn(el);
+        document.execCommand('delete', false, null);
+        document.execCommand('insertText', false, text);
+      },
+      () => { // beforeinput：Lexical 的主输入通道
+        selectAllIn(el);
+        el.dispatchEvent(new InputEvent('beforeinput', {
+          bubbles: true, cancelable: true, inputType: 'insertText', data: text,
+        }));
+      },
+      () => { // paste 事件：Lexical 处理粘贴时会写入内部状态
+        selectAllIn(el);
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', {
+          bubbles: true, cancelable: true, clipboardData: dt,
+        }));
+      },
+    ];
+    for (const run of strategies) {
+      try { run(); } catch (e) { /* 试下一种 */ }
+      if (ok()) return true;
+    }
+    return ok();
+  }
+  let toastTimer = null;
+  function showToast(bar, msg) {
+    let toast = document.getElementById('dfy-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'dfy-toast';
+      document.body.appendChild(toast);
+    }
+    toast.textContent = msg;
+    const r = bar.getBoundingClientRect();
+    toast.style.left = Math.round(r.left) + 'px';
+    toast.style.bottom = Math.round(window.innerHeight - r.top + 6) + 'px';
+    toast.classList.add('dfy-show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), 3000);
+  }
+  function positionToolbar(bar) {
+    const footer = getFooter();
+    if (!footer) { bar.style.display = 'none'; togglePhrasePanel(bar, false); togglePiPanel(bar, false); return; }
+    const r = footer.getBoundingClientRect();
+    if (!r.width || r.bottom < 0 || r.top > window.innerHeight) { bar.style.display = 'none'; return; }
+    const left = Math.round(r.left + 8) + 'px'; // 左对齐、宽度自适应，不再整条横贯挡消息
+    const theme = themeOf(footer);
+    if (bar.dataset.dfyTheme !== theme) bar.dataset.dfyTheme = theme;
+    const bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
+    if (bar.style.left !== left) bar.style.left = left;
+    if (bar.style.width) bar.style.width = '';
+    if (bar.style.bottom !== bottom) bar.style.bottom = bottom;
+    if (bar.style.display !== 'flex') bar.style.display = 'flex';
+    positionPhrasePanel();
+    positionPiPanel();
+  }
+
+  // ---------- 4) 常用话术库 v3.3 ----------
+  // 预置门外贸话术（中文，不含具体价格）；用户可自己增删改，
+  // 存 chrome.storage.local（油猴版 localStorage 兜底），刷新不丢。
+  const DFY_DEFAULT_PHRASES = [
+    { title: '打招呼', body: '您好！我是中国钢质入户门工厂的，我们生产防盗入户门，工厂直供。' },
+    { title: '发目录', body: '我把我们的产品目录发给您，您先看看款式，有喜欢的告诉我型号。' },
+    { title: '问数量', body: '请问您大概需要多少樘？是批发经销还是自己零售？' },
+    { title: '报价说明', body: '价格按樘算，是工厂出厂价。您告诉我型号、尺寸和数量，我马上给您算准确价格。' },
+    { title: '批发/OEM', body: '我们做批发和 OEM 定制，可以按您的要求改尺寸、颜色和锁具。' },
+    { title: '定制尺寸', body: '尺寸可以定制，您把门洞的宽和高发给我，我确认能不能做。' },
+    { title: '交货期', body: '一般生产周期在确认订单后开始算，具体天数我确认数量后告诉您。' },
+    { title: '首单优惠', body: '第一次合作有优惠，可以先少量订一批试试，卖得好再加量。' },
+    { title: '付款方式', body: '付款方式我们可以商量，一般是先付定金，生产好发货前付尾款。' },
+    { title: '发货物流', body: '我们可以帮您安排发货到您的城市，运费我帮您询价后告诉您。' },
+    { title: '锁具说明', body: '我们的门配土耳其锁具，厚钢板，木纹饰面，质量可靠。' },
+    { title: '跟进客户', body: '您好，目录看过了吗？有看中的款式吗？我可以给您算个优惠价。' },
+    { title: '催确认', body: '您考虑得怎么样了？现在下单生产排期比较快，晚了可能要排队。' },
+    { title: '感谢', body: '谢谢您的信任，有任何问题随时联系我。' },
+  ];
+  let dfyPhrases = null; // null=未加载
+  const dfyPhraseStore = {
+    load() {
+      return new Promise((resolve) => {
+        try {
+          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            chrome.storage.local.get('dfyPhrasesV1', (r) => {
+              resolve(r && Array.isArray(r.dfyPhrasesV1) ? r.dfyPhrasesV1 : null);
+            });
+            return;
+          }
+        } catch (e) { /* 走 localStorage */ }
+        try {
+          const raw = localStorage.getItem('dfyPhrasesV1');
+          resolve(raw ? JSON.parse(raw) : null);
+        } catch (e) { resolve(null); }
+      });
+    },
+    save(list) {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ dfyPhrasesV1: list });
+          return;
+        }
+      } catch (e) { /* 走 localStorage */ }
+      try { localStorage.setItem('dfyPhrasesV1', JSON.stringify(list)); } catch (e) { /* ignore */ }
+    },
+  };
+  async function ensurePhrases() {
+    if (dfyPhrases) return dfyPhrases;
+    const saved = await dfyPhraseStore.load();
+    dfyPhrases = (saved && saved.length)
+      ? saved.filter((x) => x && x.title && x.body)
+      : DFY_DEFAULT_PHRASES.map((x) => ({ ...x }));
+    if (!saved) dfyPhraseStore.save(dfyPhrases);
+    return dfyPhrases;
+  }
+  function positionPhrasePanel() {
+    const panel = document.getElementById('dfy-phrases');
+    const bar = document.getElementById('dfy-toolbar');
+    if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
+    const r = bar.getBoundingClientRect();
+    panel.style.left = Math.round(r.left) + 'px';
+    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
+    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+  }
+  async function usePhrase(bar, phrase, asChinese) {
+    const el = getComposer();
+    if (!el) { showToast(bar, '先打开一个聊天'); return; }
+    let text = phrase.body;
+    if (!asChinese && isChinese(text)) {
+      showToast(bar, '话术翻译中…');
+      try { text = await translate(text, 'zh-CN', outLang); }
+      catch (e) { showToast(bar, '话术翻译失败，未填入'); return; }
+    }
+    if (setComposerText(el, text)) {
+      showToast(bar, asChinese ? '已填入中文，检查后点发送'
+        : '已填入' + (outLang === 'ru' ? '俄文' : '英文') + '话术，检查后点发送');
+      togglePhrasePanel(bar, false);
+      el.focus();
+    } else {
+      showToast(bar, '没写进输入框，请重试');
+    }
+  }
+  function renderPhraseList(bar) {
+    const listEl = document.querySelector('#dfy-phrases .dfy-p-list');
+    const q = (document.querySelector('#dfy-phrases .dfy-p-search') || {}).value || '';
+    if (!listEl || !dfyPhrases) return;
+    listEl.textContent = '';
+    const items = dfyPhrases
+      .map((p, i) => ({ p, i }))
+      .filter(({ p }) => !q || p.title.includes(q) || p.body.includes(q));
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'dfy-p-empty';
+      empty.textContent = q ? '没有匹配的话术' : '还没有话术，点右上角「＋新增」添加';
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const { p, i } of items) {
+      const item = document.createElement('div');
+      item.className = 'dfy-p-item';
+      item.title = '点击填入输入框（自动译成' + (outLang === 'ru' ? '俄文' : '英文') + '）';
+      const main = document.createElement('div'); main.className = 'dfy-p-main';
+      const name = document.createElement('div'); name.className = 'dfy-p-name'; name.textContent = p.title;
+      const body = document.createElement('div'); body.className = 'dfy-p-body'; body.textContent = p.body;
+      main.append(name, body);
+      const acts = document.createElement('div'); acts.className = 'dfy-p-acts';
+      const mkBtn = (label, cls, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = label; if (cls) b.className = cls;
+        b.onclick = (ev) => { ev.stopPropagation(); fn(); };
+        return b;
+      };
+      acts.append(
+        mkBtn('中文', '', () => usePhrase(bar, p, true)),
+        mkBtn('编辑', '', () => openPhraseForm(bar, i)),
+        mkBtn('删除', 'dfy-p-del', () => {
+          if (!confirm('删除话术「' + p.title + '」？')) return;
+          dfyPhrases.splice(i, 1);
+          dfyPhraseStore.save(dfyPhrases);
+          renderPhraseList(bar);
+          showToast(bar, '已删除');
+        }),
+      );
+      item.onclick = () => usePhrase(bar, p, false);
+      item.append(main, acts);
+      listEl.appendChild(item);
+    }
+  }
+  function openPhraseForm(bar, index) {
+    const form = document.querySelector('#dfy-phrases .dfy-p-form');
+    if (!form) return;
+    form.dataset.dfyEditIndex = index === null || index === undefined ? '' : String(index);
+    form.querySelector('.dfy-p-f-title').value = index != null && dfyPhrases[index] ? dfyPhrases[index].title : '';
+    form.querySelector('.dfy-p-f-body').value = index != null && dfyPhrases[index] ? dfyPhrases[index].body : '';
+    form.classList.add('dfy-show');
+    form.querySelector('.dfy-p-f-title').focus();
+  }
+  function ensurePhrasePanel(bar) {
+    let panel = document.getElementById('dfy-phrases');
+    if (panel) return panel;
+    ensureStyle();
+    panel = document.createElement('div');
+    panel.id = 'dfy-phrases';
+    const head = document.createElement('div'); head.className = 'dfy-p-head';
+    const title = document.createElement('span'); title.className = 'dfy-p-title'; title.textContent = '常用话术';
+    const search = document.createElement('input');
+    search.className = 'dfy-p-search'; search.placeholder = '搜索话术…';
+    search.oninput = () => renderPhraseList(bar);
+    const add = document.createElement('button');
+    add.type = 'button'; add.className = 'dfy-p-add'; add.textContent = '＋新增';
+    add.onclick = () => openPhraseForm(bar, null);
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'dfy-p-close'; close.textContent = '✕';
+    close.title = '关闭话术面板（也可点面板外或按 Esc）';
+    close.setAttribute('aria-label', '关闭话术面板');
+    close.onclick = (ev) => { ev.stopPropagation(); togglePhrasePanel(bar, false); };
+    head.append(title, search, add, close);
+    const hint = document.createElement('div'); hint.className = 'dfy-p-hint';
+    hint.textContent = '点一条自动译成俄文/英文填入输入框；点「中文」原样填入；✕/点面板外/Esc 关闭';
+    const list = document.createElement('div'); list.className = 'dfy-p-list';
+    const form = document.createElement('div'); form.className = 'dfy-p-form';
+    const fTitle = document.createElement('input');
+    fTitle.className = 'dfy-p-f-title'; fTitle.placeholder = '话术标题，如：报价';
+    const fBody = document.createElement('textarea');
+    fBody.className = 'dfy-p-f-body'; fBody.rows = 3; fBody.placeholder = '话术内容（中文，发送时自动翻译）';
+    const btns = document.createElement('div'); btns.className = 'dfy-p-form-btns';
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'dfy-p-cancel'; cancel.textContent = '取消';
+    cancel.onclick = () => form.classList.remove('dfy-show');
+    const save = document.createElement('button');
+    save.type = 'button'; save.className = 'dfy-p-save'; save.textContent = '保存';
+    save.onclick = async () => {
+      const t = fTitle.value.trim(), b = fBody.value.trim();
+      if (!t || !b) { showToast(bar, '标题和内容都要填'); return; }
+      await ensurePhrases();
+      const idx = form.dataset.dfyEditIndex;
+      if (idx !== '' && dfyPhrases[+idx]) dfyPhrases[+idx] = { title: t, body: b };
+      else dfyPhrases.unshift({ title: t, body: b });
+      dfyPhraseStore.save(dfyPhrases);
+      form.classList.remove('dfy-show');
+      renderPhraseList(bar);
+      showToast(bar, '话术已保存');
+    };
+    btns.append(cancel, save);
+    form.append(fTitle, fBody, btns);
+    panel.append(head, hint, list, form);
+    document.body.appendChild(panel);
+    if (!panel.dataset.dfyCloseBound) {
+      panel.dataset.dfyCloseBound = '1';
+      // 点面板外关闭（「话术」按钮本身除外，它负责开关切换，避免刚开就被关）
+      document.addEventListener('pointerdown', (ev) => {
+        if (!panel.classList.contains('dfy-show')) return;
+        const t = ev.target;
+        if (t && t.closest && (t.closest('#dfy-phrases') || t.closest('.dfy-phrase-btn'))) return;
+        togglePhrasePanel(bar, false);
+      }, true);
+      // Esc 关闭（捕获阶段并阻止冒泡，避免 WhatsApp 把 Esc 当关聊天）
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
+        ev.preventDefault(); ev.stopPropagation();
+        togglePhrasePanel(bar, false);
+      }, true);
+    }
+    return panel;
+  }
+  async function togglePhrasePanel(bar, force) {
+    const panel = ensurePhrasePanel(bar);
+    const show = force !== undefined ? force : !panel.classList.contains('dfy-show');
+    panel.classList.toggle('dfy-show', show);
+    const btn = bar.querySelector('.dfy-phrase-btn');
+    if (btn) btn.classList.toggle('dfy-open', show);
+    if (show) {
+      const piPanel = document.getElementById('dfy-pi');
+      if (piPanel) piPanel.classList.remove('dfy-show');
+      const piBtn = bar.querySelector('.dfy-pi-btn');
+      if (piBtn) piBtn.classList.remove('dfy-open');
+      await ensurePhrases();
+      renderPhraseList(bar);
+      positionPhrasePanel();
+    }
+  }
+
+  // ---------- 5) 自动 PI（形式发票）v3.7 ----------
+  // 表单填卖家/买家/产品（可多行，含产品图）/运费/付款/交期/银行，自动算总价，
+  // 一键生成 PI PDF（生成语言可选英文/俄文/英俄/中英/中俄，画布渲染后嵌入 PDF，
+  // 俄文/中文不乱码，无外部库），也可打印另存 PDF，或把对应语言摘要填入 WhatsApp
+  // 输入框。卖家/银行/付款/交期/生成语言偏好
+  // 作为模板、历史 PI（含产品图）存 chrome.storage.local（油猴版 localStorage）。
+  // 银行信息不预填、不编造：默认空白，由用户自己填写后本地保存。
+  const dfyStore = {
+    load(key) {
+      return new Promise((resolve) => {
+        try {
+          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            chrome.storage.local.get(key, (r) => resolve(r ? r[key] : null));
+            return;
+          }
+        } catch (e) { /* 走 localStorage */ }
+        try { const raw = localStorage.getItem(key); resolve(raw ? JSON.parse(raw) : null); }
+        catch (e) { resolve(null); }
+      });
+    },
+    save(key, val) {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ [key]: val });
+          return;
+        }
+      } catch (e) { /* 走 localStorage */ }
+      try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* 配额满时忽略 */ }
+    },
+  };
+  let dfyPiSettings = null; // {sellerCompany,sellerPhone,sellerWhatsApp,sellerEmail,sellerAddress,bank...,payment,delivery,seqDate,seq}
+  let dfyPiHistory = null;  // [{id,piNo,date,buyerCompany,total,data}]
+  const piToday = () => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  const piNextNo = () => {
+    const today = piToday().replace(/-/g, '');
+    const seq = (dfyPiSettings && dfyPiSettings.seqDate === today ? (+dfyPiSettings.seq || 0) : 0) + 1;
+    return 'PI-' + today + '-' + String(seq).padStart(3, '0');
+  };
+  async function ensurePiData() {
+    if (!dfyPiSettings) {
+      dfyPiSettings = migrateContactFields((await dfyStore.load('dfyPiSettingsV1')) || {}, 'seller');
+    }
+    if (!dfyPiHistory) {
+      const h = await dfyStore.load('dfyPiHistoryV1');
+      dfyPiHistory = Array.isArray(h) ? h : [];
+      dfyPiHistory.forEach((entry) => { if (entry && entry.data) migratePiContacts(entry.data); });
+    }
+  }
+  const piMoney = (n) => 'USD ' + (Math.round((+n || 0) * 100) / 100)
+    .toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const piNum = (v) => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
+  function piTotals(d) {
+    const goods = (d.items || []).reduce((s, it) => s + piNum(it.qty) * piNum(it.price), 0);
+    const freight = piNum(d.freight);
+    return { goods, freight, total: goods + freight };
+  }
+  // v3.7：PI 生成语言。en 英文 / ru 俄文 / en-ru 英俄（默认）/ zh-en 中英 / zh-ru 中俄。
+  // 标签按所选语言拼接（双语用 · 连接）；摘要语言：含俄文->俄文，纯英文->英文，中英->中文。
+  const PI_LANGS = { en: ['en'], ru: ['ru'], 'en-ru': ['en', 'ru'], 'zh-en': ['zh', 'en'], 'zh-ru': ['zh', 'ru'] };
+  const PI_LABELS = {
+    en: { title: 'PROFORMA INVOICE', piNo: 'PI No.', date: 'Date', seller: 'Seller', buyer: 'Buyer',
+      product: 'Product', size: 'Size', qty: 'Qty', unitPrice: 'Unit Price', amount: 'Amount',
+      goods: 'Goods', freight: 'Freight', total: 'Total', terms: 'Terms', payment: 'Payment',
+      delivery: 'Delivery', notes: 'Notes', bankDetails: 'Bank Details', beneficiary: 'Beneficiary',
+      bank: 'Bank', account: 'Account No.', tel: 'Tel', address: 'Address', country: 'Country',
+      sellerSig: 'Seller signature', buyerSig: 'Buyer signature' },
+    ru: { title: 'ПРОФОРМА-ИНВОЙС', piNo: 'Номер PI', date: 'Дата', seller: 'Продавец', buyer: 'Покупатель',
+      product: 'Товар', size: 'Размер', qty: 'Кол-во', unitPrice: 'Цена', amount: 'Сумма',
+      goods: 'Товары', freight: 'Доставка', total: 'Итого', terms: 'Условия', payment: 'Оплата',
+      delivery: 'Поставка', notes: 'Примечания', bankDetails: 'Банковские реквизиты', beneficiary: 'Получатель',
+      bank: 'Банк', account: 'Счёт', tel: 'Телефон', address: 'Адрес', country: 'Страна',
+      sellerSig: 'Подпись продавца', buyerSig: 'Подпись покупателя' },
+    zh: { title: '形式发票', piNo: 'PI 编号', date: '日期', seller: '卖家', buyer: '买家',
+      product: '产品', size: '尺寸', qty: '数量', unitPrice: '单价', amount: '金额',
+      goods: '货款', freight: '运费', total: '总价', terms: '条款', payment: '付款方式',
+      delivery: '交货期', notes: '备注', bankDetails: '银行信息', beneficiary: '收款人',
+      bank: '银行', account: '账号', tel: '电话', address: '地址', country: '国家',
+      sellerSig: '卖家签字', buyerSig: '买家签字' },
+  };
+  const piLangMode = (d) => (d && PI_LANGS[d.lang] ? d.lang : 'en-ru');
+  const piLangs = (d) => PI_LANGS[piLangMode(d)];
+  const piL = (d, key, upper) => {
+    const v = piLangs(d).map((l) => PI_LABELS[l][key] || key).join(' · ');
+    return upper ? v.toUpperCase() : v;
+  };
+  const piSummaryLang = (d) => {
+    const m = piLangMode(d);
+    return m === 'en' ? 'en' : (m === 'zh-en' ? 'zh' : 'ru');
+  };
+  // v3.6.1：联系方式拆栏。旧版 sellerContact/buyerContact 合并文本自动迁移：
+  // 邮箱按格式识别；带 WhatsApp/Tel/电话 标签的归对应栏；纯号码归电话；其余归地址。
+  function migrateContactFields(d, prefix) {
+    if (!d || typeof d !== 'object') return d;
+    const keys = ['Phone', 'WhatsApp', 'Email', 'Address'];
+    keys.forEach((k) => { if (d[prefix + k] == null) d[prefix + k] = ''; });
+    // v3.7.4：WhatsApp/邮箱是用户可填项，不预填示例；旧预览示例值（如 *.example）自动清除，留空待填
+    keys.forEach((k) => {
+      if (/\.example\b|@example\./i.test(String(d[prefix + k] || ''))) d[prefix + k] = '';
+    });
+    const old = String(d[prefix + 'Contact'] || '').trim();
+    if (old && !keys.some((k) => String(d[prefix + k] || '').trim())) {
+      const rest = [];
+      old.split(/\r?\n|;|；/).map((x) => x.trim()).filter(Boolean).forEach((line) => {
+        const email = line.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
+        if (email && !d[prefix + 'Email']) {
+          d[prefix + 'Email'] = email[0];
+          const left = line.replace(email[0], '').replace(/^(e-?mail|邮箱)\s*[:：]?\s*/i, '').trim();
+          if (left) rest.push(left);
+          return;
+        }
+        let m = line.match(/^(?:whats\s*app|wa|微信同号)\s*[:：]?\s*(.+)$/i);
+        if (m && !d[prefix + 'WhatsApp']) { d[prefix + 'WhatsApp'] = m[1].trim(); return; }
+        m = line.match(/^(?:tel(?:ephone)?|phone|mobile|电话|手机)\s*[:：]?\s*(.+)$/i);
+        if (m && !d[prefix + 'Phone']) { d[prefix + 'Phone'] = m[1].trim(); return; }
+        m = line.match(/^(?:address|addr|地址)\s*[:：]?\s*(.+)$/i);
+        if (m && !d[prefix + 'Address']) { d[prefix + 'Address'] = m[1].trim(); return; }
+        if (/^\+?[\d][\d\s().-]{5,}$/.test(line) && !d[prefix + 'Phone']) {
+          d[prefix + 'Phone'] = line; return;
+        }
+        rest.push(line);
+      });
+      if (rest.length && !d[prefix + 'Address']) d[prefix + 'Address'] = rest.join('\n');
+    }
+    delete d[prefix + 'Contact'];
+    return d;
+  }
+  function migratePiContacts(d) {
+    migrateContactFields(d, 'seller');
+    migrateContactFields(d, 'buyer');
+    return d;
+  }
+  function piContactLines(d, prefix) {
+    migrateContactFields(d, prefix);
+    return [
+      [piL(d, 'tel'), d[prefix + 'Phone']],
+      ['WhatsApp', d[prefix + 'WhatsApp']],
+      ['Email', d[prefix + 'Email']],
+      [piL(d, 'address'), d[prefix + 'Address']],
+    ].filter((x) => String(x[1] || '').trim())
+      .map((x) => x[0] + ': ' + String(x[1]).trim());
+  }
+  function collectPi() {
+    const panel = document.getElementById('dfy-pi');
+    const d = { items: [] };
+    panel.querySelectorAll('[data-dfy-pi]').forEach((el) => { d[el.dataset.dfyPi] = el.value.trim(); });
+    panel.querySelectorAll('.dfy-pi-item').forEach((row) => {
+      const it = {};
+      row.querySelectorAll('[data-dfy-item]').forEach((el) => { it[el.dataset.dfyItem] = el.value.trim(); });
+      it.image = row.dataset.dfyImage || '';
+      if (it.model || it.spec || it.size || it.qty || it.price || it.image) d.items.push(it);
+    });
+    if (!d.items.length) d.items.push({ model: '', spec: '', size: '', qty: '', price: '', image: '' });
+    d.freight = d.freight || '0';
+    return d;
+  }
+  function piField(label, key, opts) {
+    opts = opts || {};
+    const lab = document.createElement('label');
+    if (opts.wide) lab.className = 'dfy-pi-wide';
+    lab.appendChild(document.createTextNode(label));
+    const el = document.createElement(opts.area ? 'textarea' : 'input');
+    el.dataset.dfyPi = key;
+    if (opts.area) el.rows = opts.rows || 2;
+    else el.type = opts.type || 'text';
+    if (opts.placeholder) el.placeholder = opts.placeholder;
+    if (opts.step) el.step = opts.step;
+    if (opts.min !== undefined) el.min = opts.min;
+    lab.appendChild(el);
+    return lab;
+  }
+  function piLangField() {
+    const lab = document.createElement('label');
+    lab.className = 'dfy-pi-wide';
+    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印/摘要，自动记住）'));
+    const sel = document.createElement('select');
+    sel.dataset.dfyPi = 'lang';
+    [['en', 'English only · 纯英文'], ['ru', 'Русский · 纯俄文'],
+     ['en-ru', 'English + Русский · 英俄双语'], ['zh-en', '中文 + English · 中英双语'],
+     ['zh-ru', '中文 + Русский · 中俄双语']].forEach(([v, t]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = t; sel.appendChild(o);
+    });
+    sel.value = 'en-ru';
+    sel.onchange = async () => {
+      updatePiSummaryBtn();
+      await ensurePiData();
+      dfyPiSettings.lang = sel.value;
+      dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+    };
+    lab.appendChild(sel);
+    return lab;
+  }
+  function updatePiSummaryBtn() {
+    const panel = document.getElementById('dfy-pi');
+    if (!panel) return;
+    const sel = panel.querySelector('[data-dfy-pi="lang"]');
+    const btn = panel.querySelector('.dfy-pi-summary-btn');
+    if (!sel || !btn) return;
+    const lang = piSummaryLang({ lang: sel.value });
+    btn.textContent = { ru: '俄文摘要填入输入框', en: '英文摘要填入输入框', zh: '中文摘要填入输入框' }[lang];
+  }
+  function resizeImageFile(file) {
+    // 产品图压缩到最长边 700px JPEG 再存，避免 chrome.storage 配额爆掉
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const scale = Math.min(1, 700 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读不了')); };
+      img.src = url;
+    });
+  }
+  function renderPiItems(bar, items) {
+    const box = document.querySelector('#dfy-pi .dfy-pi-items');
+    if (!box) return;
+    box.textContent = '';
+    (items && items.length ? items : [{ model: '', spec: '', size: '', qty: '', price: '', image: '' }])
+      .forEach((it) => {
+        const row = document.createElement('div');
+        row.className = 'dfy-pi-item';
+        row.dataset.dfyImage = it.image || '';
+        const mk = (label, key, val, type) => {
+          const lab = document.createElement('label');
+          lab.appendChild(document.createTextNode(label));
+          const el = document.createElement('input');
+          el.dataset.dfyItem = key; el.value = val || ''; el.type = type || 'text';
+          if (type === 'number') { el.min = '0'; el.step = 'any'; }
+          el.oninput = updatePiTotals;
+          lab.appendChild(el);
+          return lab;
+        };
+        // 产品图：上传/预览/下载/复制（复制后可直接粘贴到 WhatsApp 发送）
+        const imgBox = document.createElement('div');
+        imgBox.style.cssText = 'grid-column:1/-1;display:flex;gap:8px;align-items:center;';
+        const thumb = document.createElement('img');
+        thumb.alt = '产品图';
+        thumb.style.cssText = 'width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid var(--dfy-p-line);display:' +
+          (it.image ? 'block' : 'none') + ';border:1px solid var(--dfy-p-border);';
+        if (it.image) thumb.src = it.image;
+        const file = document.createElement('input');
+        file.type = 'file'; file.accept = 'image/*'; file.style.display = 'none';
+        const mkSmall = (label, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = label;
+          b.style.cssText = 'appearance:none;border:1px solid var(--dfy-p-border);background:transparent;' +
+            'color:var(--dfy-p-sub);padding:3px 9px;border-radius:999px;font-size:11px;cursor:pointer;font-family:inherit;';
+          b.onclick = fn;
+          return b;
+        };
+        const upBtn = mkSmall(it.image ? '换产品图' : '＋产品图', () => file.click());
+        const dlBtn = mkSmall('下载图', () => {
+          if (!row.dataset.dfyImage) { showToast(bar, '先上传产品图'); return; }
+          const a = document.createElement('a');
+          a.href = row.dataset.dfyImage; a.download = 'product.jpg'; a.click();
+        });
+        const cpBtn = mkSmall('复制图', async () => {
+          if (!row.dataset.dfyImage) { showToast(bar, '先上传产品图'); return; }
+          try {
+            const blob = await (await fetch(row.dataset.dfyImage)).blob();
+            const bmp = await createImageBitmap(blob);
+            const c = document.createElement('canvas');
+            c.width = bmp.width; c.height = bmp.height;
+            c.getContext('2d').drawImage(bmp, 0, 0);
+            const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+            showToast(bar, '图片已复制，去输入框粘贴发送');
+          } catch (e) { showToast(bar, '复制失败，用「下载图」再发送'); }
+        });
+        const rmBtn = mkSmall('删图', () => {
+          row.dataset.dfyImage = ''; thumb.removeAttribute('src'); thumb.style.display = 'none';
+          upBtn.textContent = '＋产品图';
+        });
+        file.onchange = async () => {
+          const f = file.files && file.files[0];
+          if (!f) return;
+          try {
+            const dataUrl = await resizeImageFile(f);
+            row.dataset.dfyImage = dataUrl;
+            thumb.src = dataUrl; thumb.style.display = 'block';
+            upBtn.textContent = '换产品图';
+            showToast(bar, '产品图已加入 PI');
+          } catch (e) { showToast(bar, '这张图片读不了，换一张'); }
+          file.value = '';
+        };
+        imgBox.append(thumb, upBtn, dlBtn, cpBtn, rmBtn, file);
+        const del = document.createElement('button');
+        del.type = 'button'; del.className = 'dfy-pi-del'; del.textContent = '✕'; del.title = '删除这一行产品';
+        del.onclick = () => { row.remove(); updatePiTotals(); };
+        row.append(
+          mk('型号 Model', 'model', it.model), mk('规格 Spec', 'spec', it.spec),
+          mk('尺寸 Size', 'size', it.size), mk('数量 Qty', 'qty', it.qty, 'number'),
+          mk('单价 USD', 'price', it.price, 'number'), del, imgBox,
+        );
+        box.appendChild(row);
+      });
+    updatePiTotals();
+  }
+  function updatePiTotals() {
+    const panel = document.getElementById('dfy-pi');
+    if (!panel) return;
+    const t = piTotals(collectPi());
+    const set = (cls, v) => { const el = panel.querySelector(cls); if (el) el.textContent = v; };
+    set('.dfy-pi-goods', piMoney(t.goods));
+    set('.dfy-pi-freight-v', piMoney(t.freight));
+    set('.dfy-pi-total-v', piMoney(t.total));
+  }
+  function fillPiForm(d) {
+    migratePiContacts(d);
+    if (!PI_LANGS[d.lang]) d.lang = (dfyPiSettings && PI_LANGS[dfyPiSettings.lang]) ? dfyPiSettings.lang : 'en-ru';
+    const panel = document.getElementById('dfy-pi');
+    if (!panel) return;
+    panel.querySelectorAll('[data-dfy-pi]').forEach((el) => { el.value = d[el.dataset.dfyPi] || ''; });
+    renderPiItems(document.getElementById('dfy-toolbar'), d.items);
+    updatePiSummaryBtn();
+  }
+  function piSummary(d) {
+    const t = piTotals(d);
+    const lang = piSummaryLang(d);
+    const itemLine = (it, i, unit) => (i + 1) + ') ' + [it.model, it.spec, it.size].filter(Boolean).join(' ') +
+      ' — ' + (it.qty || 0) + ' ' + unit + ' × ' + piMoney(it.price) + ' = ' + piMoney(piNum(it.qty) * piNum(it.price));
+    let lines;
+    if (lang === 'en') {
+      lines = ['Hello! Please find our proforma invoice (PI) No. ' + (d.piNo || '') +
+        ' dated ' + (d.date || piToday()) + '.'];
+      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, 'pcs')));
+      if (t.freight) lines.push('Freight: ' + piMoney(t.freight));
+      lines.push('Total amount: ' + piMoney(t.total));
+      if (d.payment) lines.push('Payment terms: ' + d.payment);
+      if (d.delivery) lines.push('Delivery time: ' + d.delivery);
+      lines.push('Please check and confirm. Thank you!');
+    } else if (lang === 'zh') {
+      lines = ['您好！这是我们的形式发票（PI）编号 ' + (d.piNo || '') +
+        '，日期 ' + (d.date || piToday()) + '。'];
+      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, '樘')));
+      if (t.freight) lines.push('运费：' + piMoney(t.freight));
+      lines.push('总价：' + piMoney(t.total));
+      if (d.payment) lines.push('付款方式：' + d.payment);
+      if (d.delivery) lines.push('交货期：' + d.delivery);
+      lines.push('请核对确认，谢谢！');
+    } else {
+      lines = ['Здравствуйте! Отправляю вам проформу-инвойс (PI) № ' + (d.piNo || '') +
+        ' от ' + (d.date || piToday()) + '.'];
+      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, 'шт')));
+      if (t.freight) lines.push('Доставка (freight): ' + piMoney(t.freight));
+      lines.push('Итого к оплате: ' + piMoney(t.total));
+      if (d.payment) lines.push('Условия оплаты: ' + d.payment);
+      if (d.delivery) lines.push('Срок производства/поставки: ' + d.delivery);
+      lines.push('Пожалуйста, проверьте и подтвердите. Спасибо!');
+    }
+    return lines.join('\n');
+  }
+  const piEsc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  function piHtml(d) {
+    migratePiContacts(d);
+    const t = piTotals(d);
+    const rows = (d.items || []).map((it, i) => '<tr class="' + (i % 2 ? 'z' : '') + '"><td class="c muted">' + (i + 1) + '</td><td><div class="prod">' +
+      (it.image ? '<img src="' + it.image + '">' : '') +
+      '<div><div class="model">' + piEsc(it.model) + '</div>' +
+      (it.spec ? '<div class="spec">' + piEsc(it.spec) + '</div>' : '') + '</div></div>' +
+      '</td><td class="c">' + piEsc(it.size) + '</td><td class="r">' + piEsc(it.qty) + '</td><td class="r">' + piMoney(it.price) +
+      '</td><td class="r strong">' + piMoney(piNum(it.qty) * piNum(it.price)) + '</td></tr>').join('');
+    const bank = [
+      [piL(d, 'beneficiary'), d.bankBeneficiary], [piL(d, 'bank'), d.bankName],
+      [piL(d, 'account'), d.bankAccount], ['SWIFT', d.bankSwift],
+    ].filter((x) => x[1]).map((x) => '<div class="kv"><span>' + x[0] + '</span><b>' + piEsc(x[1]) + '</b></div>').join('');
+    const sellerLines = piContactLines(d, 'seller').join('\n');
+    const buyerLines = [d.buyerName && d.buyerCompany ? d.buyerName : '',
+      d.buyerCountry ? piL(d, 'country') + ': ' + d.buyerCountry : '']
+      .concat(piContactLines(d, 'buyer')).filter(Boolean).join('\n');
+    return '<!doctype html><html><head><meta charset="utf-8"><title>' + piEsc(d.piNo || 'PI') + '</title>' +
+      '<style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font-family:Arial,"Microsoft YaHei",sans-serif;color:#17202a;font-size:13px;margin:0}' +
+      '.top{display:block}' +
+      '.title{text-align:center}h1{font-size:27px;letter-spacing:.14em;margin:0;padding-left:.14em;font-weight:800}.sub{color:#7a8694;letter-spacing:.28em;font-size:11px;margin-top:5px;padding-left:.28em}' +
+      '.meta{display:flex;justify-content:space-between;color:#7a8694;font-size:12px;margin-bottom:22px}.meta b{color:#17202a}.rule{height:3px;background:#c5a253;margin:20px 0 4px}.rule2{height:1px;background:#1c2733;margin-bottom:14px}' +
+      '.cols{display:flex;gap:16px}.card{flex:1;background:#f4f5f7;border:1px solid #e3e6ea;border-radius:12px;padding:16px 18px}' +
+      '.label{color:#a8843c;font-size:10px;font-weight:700;letter-spacing:.18em;margin-bottom:8px}.name{font-size:16px;font-weight:700;margin-bottom:5px}' +
+      '.lines{color:#46525f;line-height:1.65;white-space:pre-line}table{width:100%;border-collapse:separate;border-spacing:0;margin:22px 0 0;overflow:hidden;border:1px solid #e3e6ea;border-radius:12px}' +
+      'th{background:#1c2733;color:#fff;padding:12px;text-align:left;font-size:11px;letter-spacing:.08em}th.r,td.r{text-align:right}th.c,td.c{text-align:center}' +
+      'td{padding:12px;border-top:1px solid #e3e6ea;vertical-align:middle}tr.z td{background:#f7f8f9}.muted{color:#7a8694}.prod{display:flex;gap:14px;align-items:center}' +
+      '.prod img{width:82px;height:82px;object-fit:contain;background:#fff;border:1px solid #e3e6ea;border-radius:10px}.model{font-weight:700;font-size:15px}.spec{color:#7a8694;margin-top:4px}.strong{font-weight:700}' +
+      '.totwrap{display:flex;justify-content:flex-end;margin-top:16px}.tot{width:300px;background:#f4f5f7;border-radius:12px;padding:14px 18px;line-height:2}' +
+      '.tot .row{display:flex;justify-content:space-between;color:#46525f}.tot .grand{border-top:1px solid #d8dde3;margin-top:6px;padding-top:8px;color:#17202a;font-size:17px;font-weight:800}' +
+      '.terms{display:flex;gap:16px;margin-top:18px}.terms .card{line-height:1.75}.kv{display:flex;justify-content:space-between;gap:18px}.kv span{color:#7a8694}.sec{margin-bottom:10px}' +
+      '.sig{margin-top:52px;display:flex;gap:48px}.sig div{flex:1;border-top:1px solid #9aa5b1;padding-top:8px;color:#7a8694;font-size:12px}' +
+      '.foot{margin-top:36px;border-top:1px solid #e3e6ea;padding-top:12px;text-align:center;color:#98a2ad;font-size:11px}</style></head><body>' +
+      '<div class="top">' +
+      '<div class="title"><h1>' + piEsc(PI_LABELS[piLangs(d)[0]].title) + '</h1>' +
+      (piLangs(d)[1] ? '<div class="sub">' + piEsc(PI_LABELS[piLangs(d)[1]].title) + '</div>' : '') +
+      '</div></div>' +
+      '<div class="rule"></div><div class="rule2"></div>' +
+      '<div class="meta"><span>' + piEsc(piL(d, 'piNo')) + '&nbsp; <b>' + piEsc(d.piNo) + '</b></span><span>' +
+      piEsc(piL(d, 'date')) + '&nbsp; <b>' + piEsc(d.date) + '</b></span></div>' +
+      '<div class="cols"><div class="card"><div class="label">' + piEsc(piL(d, 'seller', true)) + '</div><div class="name">' + piEsc(d.sellerCompany) +
+      '</div><div class="lines">' + piEsc(sellerLines) + '</div></div>' +
+      '<div class="card"><div class="label">' + piEsc(piL(d, 'buyer', true)) + '</div><div class="name">' + piEsc(d.buyerCompany || d.buyerName) +
+      '</div><div class="lines">' + piEsc(buyerLines) + '</div></div></div>' +
+      '<table><tr><th class="c">#</th><th>' + piEsc(piL(d, 'product', true)) + '</th><th class="c">' +
+      piEsc(piL(d, 'size', true)) + '</th><th class="r">' + piEsc(piL(d, 'qty', true)) + '</th>' +
+      '<th class="r">' + piEsc(piL(d, 'unitPrice', true)) + '</th><th class="r">' +
+      piEsc(piL(d, 'amount', true)) + '</th></tr>' + rows + '</table>' +
+      '<div class="totwrap"><div class="tot"><div class="row"><span>' + piEsc(piL(d, 'goods')) + '</span><span>' + piMoney(t.goods) +
+      '</span></div><div class="row"><span>' + piEsc(piL(d, 'freight')) + '</span><span>' + piMoney(t.freight) +
+      '</span></div><div class="row grand"><span>' + piEsc(piL(d, 'total')) + '</span><span>' + piMoney(t.total) + '</span></div></div></div>' +
+      '<div class="terms"><div class="card"><div class="label">' + piEsc(piL(d, 'terms', true)) + '</div>' +
+      (d.payment ? '<div class="sec"><b>' + piEsc(piL(d, 'payment')) + '</b><br>' + piEsc(d.payment) + '</div>' : '') +
+      (d.delivery ? '<div class="sec"><b>' + piEsc(piL(d, 'delivery')) + '</b><br>' + piEsc(d.delivery) + '</div>' : '') +
+      (d.notes ? '<div class="sec"><b>' + piEsc(piL(d, 'notes')) + '</b><br>' + piEsc(d.notes).replace(/\n/g, '<br>') + '</div>' : '') +
+      '</div><div class="card"><div class="label">' + piEsc(piL(d, 'bankDetails', true)) + '</div>' + bank + '</div></div>' +
+      '<div class="sig"><div>' + piEsc(piL(d, 'sellerSig')) + '</div><div>' + piEsc(piL(d, 'buyerSig')) + '</div></div>' +
+      '<div class="foot">' + piEsc([d.sellerCompany, sellerLines.replace(/\n/g, ' · ')].filter(Boolean).join(' · ')) + '</div>' +
+      '</body></html>';
+  }
+  // 画布渲染 PI 页（系统字体支持俄文/中文）-> JPEG 嵌入 PDF，无外部库、不乱码
+  function loadImg(src) {
+    return new Promise((resolve) => {
+      if (!src) { resolve(null); return; }
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+  async function renderPiPages(d) {
+    migratePiContacts(d);
+    // v3.6 高端版式：深墨+香槟金、卖家/买家卡片、深色表头斑马纹、 totals 高亮框
+    const W = 1240, H = 1754, M = 72, CW = W - M * 2, BOTTOM = H - 104;
+    const INK = '#17202a', DARK = '#1c2733', GOLD = '#c5a253', GOLD_D = '#a8843c';
+    const MUTED = '#7a8694', BODY = '#46525f', LINE = '#e3e6ea', BG = '#f4f5f7', ZEBRA = '#f7f8f9';
+    const t = piTotals(d);
+    const imgs = [];
+    for (const it of d.items || []) imgs.push(await loadImg(it.image));
+    const pages = [];
+    let c, ctx, y;
+    const font = (size, bold) => {
+      ctx.font = (bold ? '700 ' : '') + size + 'px Arial,"Microsoft YaHei","PingFang SC",sans-serif';
+    };
+    const rr = (x, yy, w, h, r) => {
+      const rad = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rad, yy);
+      ctx.arcTo(x + w, yy, x + w, yy + h, rad);
+      ctx.arcTo(x + w, yy + h, x, yy + h, rad);
+      ctx.arcTo(x, yy + h, x, yy, rad);
+      ctx.arcTo(x, yy, x + w, yy, rad);
+      ctx.closePath();
+    };
+    const wrap = (text, maxW, size, bold) => {
+      font(size || 25, bold);
+      const out = [];
+      String(text == null ? '' : text).split('\n').forEach((para) => {
+        if (!para) { out.push(''); return; }
+        // 英文按词、中文/俄文长串按字兜底，避免溢出
+        const tokens = para.match(/\S+\s*|\s+/g) || [para];
+        let line = '';
+        const pushLong = (tok) => {
+          for (const ch of tok) {
+            if (ctx.measureText(line + ch).width > maxW && line.trim()) {
+              out.push(line.trimEnd()); line = ch === ' ' ? '' : ch;
+            } else line += ch;
+          }
+        };
+        tokens.forEach((tok) => {
+          if (ctx.measureText(line + tok).width <= maxW) line += tok;
+          else if (ctx.measureText(tok.trim()).width <= maxW) {
+            if (line.trim()) out.push(line.trimEnd());
+            line = tok.trimStart();
+          } else pushLong(tok);
+        });
+        out.push(line.trimEnd());
+      });
+      return out;
+    };
+    // 在 (x,yy) 画多行，返回结束 y；align: left/right/center（x 为对齐锚点）
+    const drawLines = (lines, x, yy, size, lh, color, bold, align) => {
+      font(size, bold); ctx.fillStyle = color || INK; ctx.textAlign = align || 'left';
+      lines.forEach((line) => { ctx.fillText(line, x, yy); yy += lh; });
+      ctx.textAlign = 'left';
+      return yy;
+    };
+    const spaced = (s) => String(s || '').split('').join(' '); // 标题字距
+    const newPage = (mini) => {
+      c = document.createElement('canvas'); c.width = W; c.height = H;
+      ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+      ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+      pages.push(c); y = M;
+      if (mini) {
+        font(24, true); ctx.fillStyle = INK;
+        ctx.fillText(d.sellerCompany || '', M, y);
+        font(21, false); ctx.fillStyle = MUTED; ctx.textAlign = 'right';
+        ctx.fillText(PI_LABELS[piLangs(d)[0]].title + ' · ' + (d.piNo || ''), W - M, y + 2);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = GOLD; ctx.fillRect(M, y + 42, CW, 3);
+        y += 72;
+      }
+    };
+    const ensure = (need) => { if (y + need > BOTTOM) newPage(true); };
+
+    // ---------- 页眉 ----------
+    newPage(false);
+    // 页眉不再重复公司名/联系方式（下方卖家卡片已有）；主标题与双语副标题水平居中
+    ctx.textAlign = 'center';
+    font(41, true); ctx.fillStyle = INK;
+    ctx.fillText(spaced(PI_LABELS[piLangs(d)[0]].title), W / 2, y);
+    if (piLangs(d)[1]) {
+      font(19, false); ctx.fillStyle = MUTED;
+      ctx.fillText(spaced(PI_LABELS[piLangs(d)[1]].title), W / 2, y + 54);
+    }
+    ctx.textAlign = 'left';
+    y += piLangs(d)[1] ? 96 : 72;
+    ctx.fillStyle = GOLD; ctx.fillRect(M, y, CW, 3);
+    ctx.fillStyle = DARK; ctx.fillRect(M, y + 7, CW, 1.5);
+    y += 28;
+    font(21, false); ctx.fillStyle = MUTED;
+    const piNoLabel = piL(d, 'piNo');
+    ctx.fillText(piNoLabel, M, y);
+    const piNoLabelW = ctx.measureText(piNoLabel).width;
+    font(22, true); ctx.fillStyle = INK;
+    ctx.fillText(d.piNo || '', M + piNoLabelW + 14, y - 1);
+    const dateVal = d.date || '';
+    font(22, true);
+    const dw = ctx.measureText(dateVal).width;
+    ctx.fillText(dateVal, W - M - dw, y - 1);
+    font(21, false); ctx.fillStyle = MUTED; ctx.textAlign = 'right';
+    ctx.fillText(piL(d, 'date'), W - M - dw - 16, y);
+    ctx.textAlign = 'left';
+    y += 48;
+
+    // ---------- 卖家 / 买家卡片 ----------
+    const gap = 20, cardW = (CW - gap) / 2, pad = 26;
+    const sellerBody = piContactLines(d, 'seller').join('\n');
+    const buyerBody = [d.buyerName && d.buyerCompany ? d.buyerName : '',
+      d.buyerCountry ? piL(d, 'country') + ': ' + d.buyerCountry : '']
+      .concat(piContactLines(d, 'buyer')).filter(Boolean).join('\n');
+    const cardData = [
+      { label: piL(d, 'seller', true), name: d.sellerCompany || '', body: sellerBody },
+      { label: piL(d, 'buyer', true), name: d.buyerCompany || d.buyerName || '', body: buyerBody },
+    ].map((cd) => {
+      const nameLines = wrap(cd.name, cardW - pad * 2, 28, true);
+      const bodyLines = cd.body ? wrap(cd.body, cardW - pad * 2, 23, false) : [];
+      const h = pad + 24 + 12 + nameLines.length * 35 + (bodyLines.length ? 6 + bodyLines.length * 31 : 0) + pad - 6;
+      return Object.assign(cd, { nameLines, bodyLines, h });
+    });
+    const cardH = Math.max.apply(null, cardData.map((cd) => cd.h));
+    cardData.forEach((cd, i) => {
+      const x = M + i * (cardW + gap);
+      ctx.fillStyle = BG; rr(x, y, cardW, cardH, 16); ctx.fill();
+      ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; rr(x, y, cardW, cardH, 16); ctx.stroke();
+      ctx.save(); rr(x, y, cardW, cardH, 16); ctx.clip();
+      ctx.fillStyle = GOLD; ctx.fillRect(x, y + 22, 4, 34); ctx.restore();
+      let cy = y + pad;
+      let labSize = 18; font(labSize, true);
+      while (labSize > 12 && ctx.measureText(spaced(cd.label)).width > cardW - pad * 2) {
+        labSize -= 1; font(labSize, true);
+      }
+      ctx.fillStyle = GOLD_D;
+      ctx.fillText(spaced(cd.label), x + pad, cy);
+      cy += 36;
+      cy = drawLines(cd.nameLines, x + pad, cy, 28, 35, INK, true);
+      if (cd.bodyLines.length) drawLines(cd.bodyLines, x + pad, cy + 6, 23, 31, BODY);
+    });
+    y += cardH + 28;
+
+    // ---------- 产品表 ----------
+    const cols = [44, 472, 150, 90, 170, 170];
+    const heads = [
+      { s: '#', a: 'center' }, { s: piL(d, 'product', true), a: 'left' },
+      { s: piL(d, 'size', true), a: 'center' }, { s: piL(d, 'qty', true), a: 'right' },
+      { s: piL(d, 'unitPrice', true), a: 'right' }, { s: piL(d, 'amount', true), a: 'right' },
+    ];
+    const colX = [];
+    { let x = M; cols.forEach((w) => { colX.push(x); x += w; }); }
+    const drawHead = () => {
+      ctx.fillStyle = DARK;
+      ctx.beginPath();
+      ctx.moveTo(M, y + 14); ctx.arcTo(M, y, M + 14, y, 14);
+      ctx.lineTo(W - M - 14, y); ctx.arcTo(W - M, y, W - M, y + 14, 14);
+      ctx.lineTo(W - M, y + 54); ctx.lineTo(M, y + 54); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff';
+      heads.forEach((h, i) => {
+        let hs = 19; font(hs, true);
+        while (hs > 11 && ctx.measureText(h.s).width > cols[i] - 24) { hs -= 1; font(hs, true); }
+        if (h.a === 'right') { ctx.textAlign = 'right'; ctx.fillText(h.s, colX[i] + cols[i] - 16, y + 17); }
+        else if (h.a === 'center') { ctx.textAlign = 'center'; ctx.fillText(h.s, colX[i] + cols[i] / 2, y + 17); }
+        else { ctx.textAlign = 'left'; ctx.fillText(h.s, colX[i] + 16, y + 17); }
+      });
+      ctx.textAlign = 'left';
+      y += 54;
+    };
+    drawHead();
+    const items = d.items && d.items.length ? d.items : [{}];
+    items.forEach((it, i) => {
+      const img = imgs[i];
+      const textW = cols[1] - (img ? 158 : 32);
+      const modelLines = wrap(it.model || '', textW, 27, true);
+      const specLines = it.spec ? wrap(it.spec, textW, 22, false) : [];
+      const sizeLines = wrap(it.size || '', cols[2] - 20, 23, false);
+      const rowH = Math.max(img ? 132 : 76,
+        22 + modelLines.length * 34 + (specLines.length ? 4 + specLines.length * 29 : 0) + 16,
+        22 + sizeLines.length * 30 + 16);
+      if (y + rowH > BOTTOM) { newPage(true); drawHead(); }
+      if (i % 2 === 1) { ctx.fillStyle = ZEBRA; ctx.fillRect(M, y, CW, rowH); }
+      ctx.strokeStyle = LINE; ctx.lineWidth = 1.5;
+      ctx.strokeRect(M, y, CW, rowH);
+      cols.forEach((w, ci) => {
+        if (!ci) return;
+        ctx.beginPath(); ctx.moveTo(colX[ci], y); ctx.lineTo(colX[ci], y + rowH); ctx.stroke();
+      });
+      font(23, false); ctx.fillStyle = MUTED; ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), colX[0] + cols[0] / 2, y + 20);
+      ctx.textAlign = 'left';
+      let tx = colX[1] + 16;
+      if (img) {
+        const box = 108, bx = tx, byy = y + (rowH - box) / 2;
+        ctx.fillStyle = '#fff'; rr(bx, byy, box, box, 12); ctx.fill();
+        ctx.strokeStyle = LINE; rr(bx, byy, box, box, 12); ctx.stroke();
+        ctx.save(); rr(bx, byy, box, box, 12); ctx.clip();
+        const s = Math.min(box / img.width, box / img.height);
+        ctx.drawImage(img, bx + (box - img.width * s) / 2, byy + (box - img.height * s) / 2,
+          img.width * s, img.height * s);
+        ctx.restore();
+        tx += box + 18;
+      }
+      let ty = y + 20;
+      ty = drawLines(modelLines, tx, ty, 27, 34, INK, true);
+      if (specLines.length) drawLines(specLines, tx, ty + 4, 22, 29, MUTED);
+      drawLines(sizeLines, colX[2] + cols[2] / 2, y + 20, 23, 30, BODY, false, 'center');
+      font(24, false); ctx.fillStyle = BODY; ctx.textAlign = 'right';
+      ctx.fillText(String(it.qty == null ? '' : it.qty), colX[3] + cols[3] - 16, y + 20);
+      ctx.fillText(piMoney(it.price).replace('USD ', '$ '), colX[4] + cols[4] - 16, y + 20);
+      font(24, true); ctx.fillStyle = INK;
+      ctx.fillText(piMoney(piNum(it.qty) * piNum(it.price)).replace('USD ', '$ '), colX[5] + cols[5] - 16, y + 20);
+      ctx.textAlign = 'left';
+      y += rowH;
+    });
+
+    // ---------- 合计框 ----------
+    ensure(196);
+    y += 22;
+    const totW = 500, totX = W - M - totW, totH = 158;
+    ctx.fillStyle = BG; rr(totX, y, totW, totH, 16); ctx.fill();
+    ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; rr(totX, y, totW, totH, 16); ctx.stroke();
+    const totRow = (label, val, yy, size, bold, color) => {
+      font(size, bold); ctx.fillStyle = color;
+      ctx.fillText(label, totX + 26, yy);
+      ctx.textAlign = 'right'; ctx.fillText(val, totX + totW - 26, yy); ctx.textAlign = 'left';
+    };
+    totRow(piL(d, 'goods'), piMoney(t.goods), y + 22, 23, false, BODY);
+    totRow(piL(d, 'freight'), piMoney(t.freight), y + 58, 23, false, BODY);
+    ctx.strokeStyle = '#d8dde3'; ctx.beginPath();
+    ctx.moveTo(totX + 26, y + 98); ctx.lineTo(totX + totW - 26, y + 98); ctx.stroke();
+    ctx.save(); rr(totX, y, totW, totH, 16); ctx.clip();
+    ctx.fillStyle = GOLD; ctx.fillRect(totX, y + 112, 4, 32); ctx.restore();
+    totRow(piL(d, 'total'), piMoney(t.total), y + 114, 27, true, INK);
+    y += totH + 30;
+
+    // ---------- 条款 / 银行 两栏框 ----------
+    const bank = [[piL(d, 'beneficiary'), d.bankBeneficiary], [piL(d, 'bank'), d.bankName],
+      [piL(d, 'account'), d.bankAccount], ['SWIFT', d.bankSwift]].filter((x) => x[1]);
+    const termSecs = [];
+    if (d.payment) termSecs.push([piL(d, 'payment'), d.payment]);
+    if (d.delivery) termSecs.push([piL(d, 'delivery'), d.delivery]);
+    if (d.notes) termSecs.push([piL(d, 'notes'), d.notes]);
+    if (termSecs.length || bank.length) {
+      const innerW = cardW - pad * 2;
+      const leftBlocks = termSecs.map(([k, v]) => ({ k, lines: wrap(v, innerW, 23, false) }));
+      const rightBlocks = bank.map(([k, v]) => ({ k, lines: wrap(v, innerW, 23, true) }));
+      const blockH = (blocks) => blocks.reduce((s, b) => s + 30 + b.lines.length * 31 + 14, 0);
+      const boxH = pad + 30 + Math.max(blockH(leftBlocks), blockH(rightBlocks), 40) + 8;
+      ensure(boxH + 10);
+      const drawBox = (x, label, blocks) => {
+        ctx.fillStyle = BG; rr(x, y, cardW, boxH, 16); ctx.fill();
+        ctx.strokeStyle = LINE; ctx.lineWidth = 1.5; rr(x, y, cardW, boxH, 16); ctx.stroke();
+        let cy = y + pad;
+        let bs = 18; font(bs, true);
+        while (bs > 11 && ctx.measureText(spaced(label)).width > cardW - pad * 2) { bs -= 1; font(bs, true); }
+        ctx.fillStyle = GOLD_D;
+        ctx.fillText(spaced(label), x + pad, cy);
+        cy += 38;
+        blocks.forEach((b) => {
+          font(21, true); ctx.fillStyle = INK;
+          ctx.fillText(b.k, x + pad, cy);
+          cy = drawLines(b.lines, x + pad, cy + 30, 23, 31, BODY) + 14;
+        });
+      };
+      drawBox(M, piL(d, 'terms', true), leftBlocks);
+      drawBox(M + cardW + gap, piL(d, 'bankDetails', true), rightBlocks);
+      y += boxH + 26;
+    }
+
+    // ---------- 签字 ----------
+    ensure(118);
+    y += 46;
+    ctx.strokeStyle = '#9aa5b1'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(M + cardW, y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(M + cardW + gap, y); ctx.lineTo(W - M, y); ctx.stroke();
+    font(20, false); ctx.fillStyle = MUTED;
+    ctx.fillText(piL(d, 'sellerSig'), M, y + 12);
+    ctx.fillText(piL(d, 'buyerSig'), M + cardW + gap, y + 12);
+
+    // ---------- 页脚（每页） ----------
+    pages.forEach((pg, i) => {
+      const pctx = pg.getContext('2d');
+      pctx.textBaseline = 'top';
+      pctx.strokeStyle = LINE; pctx.lineWidth = 1.5;
+      pctx.beginPath(); pctx.moveTo(M, H - 72); pctx.lineTo(W - M, H - 72); pctx.stroke();
+      pctx.font = '19px Arial,"Microsoft YaHei",sans-serif'; pctx.fillStyle = '#98a2ad';
+      let foot = [d.sellerCompany].concat(piContactLines(d, 'seller'))
+        .filter(Boolean).join(' · ');
+      const pageLabel = (d.piNo || '') + '   ·   ' + (i + 1) + ' / ' + pages.length;
+      const footMaxW = CW - pctx.measureText(pageLabel).width - 28;
+      if (pctx.measureText(foot).width > footMaxW) {
+        while (foot && pctx.measureText(foot + '…').width > footMaxW) foot = foot.slice(0, -1);
+        foot += '…';
+      }
+      pctx.textAlign = 'left';
+      pctx.fillText(foot, M, H - 56);
+      pctx.textAlign = 'right';
+      pctx.fillText(pageLabel, W - M, H - 56);
+      pctx.textAlign = 'left';
+    });
+    return pages;
+  }
+  function buildPdfFromJpegs(jpegs, W, H) {
+    // 最小 PDF：每页一张整页 JPEG（DCTDecode），xref 偏移逐字节计算
+    const enc = new TextEncoder();
+    const parts = []; let len = 0;
+    const push = (u8) => { parts.push(u8); len += u8.length; };
+    const pushStr = (s) => push(enc.encode(s));
+    pushStr('%PDF-1.4\n');
+    const offsets = [];
+    const obj = (n, body) => { offsets[n] = len; pushStr(n + ' 0 obj\n'); body(); pushStr('\nendobj\n'); };
+    const pageIds = jpegs.map((_, i) => 3 + i * 3);
+    obj(1, () => pushStr('<< /Type /Catalog /Pages 2 0 R >>'));
+    obj(2, () => pushStr('<< /Type /Pages /Kids [' + pageIds.map((id) => id + ' 0 R').join(' ') +
+      '] /Count ' + jpegs.length + ' >>'));
+    jpegs.forEach((jpg, i) => {
+      const pageId = pageIds[i], contentId = pageId + 1, imgId = pageId + 2;
+      obj(pageId, () => pushStr('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] ' +
+        '/Resources << /XObject << /Im0 ' + imgId + ' 0 R >> >> /Contents ' + contentId + ' 0 R >>'));
+      const content = 'q 595 0 0 842 0 0 cm /Im0 Do Q';
+      obj(contentId, () => pushStr('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream'));
+      obj(imgId, () => {
+        pushStr('<< /Type /XObject /Subtype /Image /Width ' + W + ' /Height ' + H +
+          ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n');
+        push(jpg);
+        pushStr('\nendstream');
+      });
+    });
+    const xrefAt = len;
+    const count = 3 + jpegs.length * 3;
+    pushStr('xref\n0 ' + count + '\n0000000000 65535 f \n');
+    for (let n = 1; n < count; n++) pushStr(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
+    pushStr('trailer\n<< /Size ' + count + ' /Root 1 0 R >>\nstartxref\n' + xrefAt + '\n%%EOF');
+    const out = new Uint8Array(len);
+    let at = 0;
+    parts.forEach((p) => { out.set(p, at); at += p.length; });
+    return new Blob([out], { type: 'application/pdf' });
+  }
+  async function downloadPiPdf(bar, d) {
+    const pages = await renderPiPages(d);
+    const jpegs = [];
+    for (const c of pages) {
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
+      jpegs.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+    const pdf = buildPdfFromJpegs(jpegs, pages[0].width, pages[0].height);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(pdf);
+    a.download = (d.piNo || 'PI') + '.pdf';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  async function savePi(bar, d, silent) {
+    migratePiContacts(d);
+    await ensurePiData();
+    // 卖家/银行/付款/交期存为模板，下次打开自动带出
+    ['sellerCompany', 'sellerPhone', 'sellerWhatsApp', 'sellerEmail', 'sellerAddress',
+     'bankBeneficiary', 'bankName', 'bankAccount',
+     'bankSwift', 'payment', 'delivery', 'lang'].forEach((k) => { dfyPiSettings[k] = d[k] || ''; });
+    const today = piToday().replace(/-/g, '');
+    const m = String(d.piNo || '').match(/-(\d+)$/);
+    if (m && String(d.piNo).includes(today)) {
+      dfyPiSettings.seqDate = today;
+      dfyPiSettings.seq = Math.max(+dfyPiSettings.seq || 0, +m[1]);
+    }
+    dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
+    const t = piTotals(d);
+    const entry = { id: Date.now(), piNo: d.piNo, date: d.date,
+      buyerCompany: d.buyerCompany || d.buyerName || '', total: t.total, data: d };
+    const dup = dfyPiHistory.findIndex((h) => h.piNo && h.piNo === d.piNo);
+    if (dup >= 0) dfyPiHistory[dup] = entry; else dfyPiHistory.unshift(entry);
+    dfyPiHistory = dfyPiHistory.slice(0, 50);
+    dfyStore.save('dfyPiHistoryV1', dfyPiHistory);
+    if (!silent) showToast(bar, 'PI 已保存到历史');
+  }
+  function validatePi(bar, d) {
+    if (!d.buyerCompany && !d.buyerName) { showToast(bar, '先填买家公司/姓名'); return false; }
+    const bad = (d.items || []).some((it) => !it.model || !(piNum(it.qty) > 0) || !(piNum(it.price) > 0));
+    if (bad) { showToast(bar, '产品型号、数量、单价都要填'); return false; }
+    return true;
+  }
+  function renderPiHistory(bar) {
+    const box = document.querySelector('#dfy-pi .dfy-pi-history');
+    if (!box) return;
+    box.textContent = '';
+    if (!dfyPiHistory || !dfyPiHistory.length) {
+      const e = document.createElement('div');
+      e.className = 'dfy-p-empty'; e.textContent = '还没有历史 PI，生成或保存后会出现在这里';
+      e.style.cssText = 'padding:18px;text-align:center;color:var(--dfy-p-sub);font-size:12px;';
+      box.appendChild(e); return;
+    }
+    dfyPiHistory.forEach((h, i) => {
+      const item = document.createElement('div'); item.className = 'dfy-pi-hitem';
+      const main = document.createElement('div'); main.className = 'dfy-pi-hmain';
+      const name = document.createElement('div'); name.className = 'dfy-pi-hname';
+      name.textContent = (h.piNo || 'PI') + ' · ' + (h.buyerCompany || '');
+      const sub = document.createElement('div'); sub.className = 'dfy-pi-hsub';
+      sub.textContent = (h.date || '') + ' · ' + piMoney(h.total);
+      main.append(name, sub);
+      const load = document.createElement('button');
+      load.type = 'button'; load.textContent = '打开/编辑';
+      load.onclick = () => {
+        document.getElementById('dfy-pi').classList.remove('dfy-pi-hist');
+        fillPiForm(JSON.parse(JSON.stringify(h.data)));
+        showToast(bar, '已载入，可修改后重新生成');
+      };
+      const del = document.createElement('button');
+      del.type = 'button'; del.textContent = '删除';
+      del.onclick = () => {
+        if (!confirm('删除历史 PI「' + (h.piNo || '') + '」？')) return;
+        dfyPiHistory.splice(i, 1);
+        dfyStore.save('dfyPiHistoryV1', dfyPiHistory);
+        renderPiHistory(bar);
+      };
+      item.append(main, load, del);
+      box.appendChild(item);
+    });
+  }
+  function positionPiPanel() {
+    const panel = document.getElementById('dfy-pi');
+    const bar = document.getElementById('dfy-toolbar');
+    if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
+    const r = bar.getBoundingClientRect();
+    panel.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - panel.offsetWidth - 6))) + 'px';
+    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
+    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+  }
+  function ensurePiPanel(bar) {
+    let panel = document.getElementById('dfy-pi');
+    if (panel) return panel;
+    ensureStyle();
+    panel = document.createElement('div');
+    panel.id = 'dfy-pi';
+    const head = document.createElement('div'); head.className = 'dfy-pi-head';
+    const title = document.createElement('span'); title.className = 'dfy-pi-title';
+    title.textContent = '自动 PI（形式发票）';
+    const histBtn = document.createElement('button');
+    histBtn.type = 'button'; histBtn.textContent = '历史';
+    histBtn.onclick = async () => {
+      await ensurePiData();
+      const on = panel.classList.toggle('dfy-pi-hist');
+      histBtn.textContent = on ? '返回表单' : '历史';
+      if (on) renderPiHistory(bar);
+    };
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button'; newBtn.textContent = '新建';
+    newBtn.onclick = async () => {
+      await ensurePiData();
+      panel.classList.remove('dfy-pi-hist'); histBtn.textContent = '历史';
+      fillPiForm(Object.assign({}, dfyPiSettings, {
+        lang: collectPi().lang || dfyPiSettings.lang,
+        piNo: piNextNo(), date: piToday(), buyerName: '', buyerCompany: '',
+        buyerCountry: '', buyerPhone: '', buyerWhatsApp: '', buyerEmail: '', buyerAddress: '', freight: '', notes: '',
+        items: [{ model: '', spec: '', size: '', qty: '', price: '', image: '' }],
+      }));
+    };
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'dfy-pi-close'; close.textContent = '✕';
+    close.title = '关闭 PI 面板（也可点面板外或按 Esc）';
+    close.onclick = (ev) => { ev.stopPropagation(); togglePiPanel(bar, false); };
+    head.append(title, histBtn, newBtn, close);
+    const scroll = document.createElement('div'); scroll.className = 'dfy-pi-scroll';
+    const sec = (t) => { const s = document.createElement('div'); s.className = 'dfy-pi-sec'; s.textContent = t; return s; };
+    const grid = (...els) => { const g = document.createElement('div'); g.className = 'dfy-pi-grid'; g.append(...els); return g; };
+    const freightF = piField('运费 Freight (USD)', 'freight', { type: 'number', min: '0', step: 'any', placeholder: '0' });
+    freightF.querySelector('input').oninput = updatePiTotals;
+    const itemsBox = document.createElement('div'); itemsBox.className = 'dfy-pi-items';
+    const addItem = document.createElement('button');
+    addItem.type = 'button'; addItem.className = 'dfy-pi-additem'; addItem.textContent = '＋加一行产品';
+    addItem.onclick = () => {
+      const d = collectPi();
+      d.items.push({ model: '', spec: '', size: '', qty: '', price: '', image: '' });
+      renderPiItems(bar, d.items);
+    };
+    const totals = document.createElement('div'); totals.className = 'dfy-pi-totals';
+    totals.innerHTML = '<span>货款 <b class="dfy-pi-goods">USD 0.00</b></span>' +
+      '<span>运费 <b class="dfy-pi-freight-v">USD 0.00</b></span>' +
+      '<span>总价 <b class="dfy-pi-total-v">USD 0.00</b></span>';
+    scroll.append(
+      sec('单号、日期与生成语言'),
+      grid(piField('PI 编号（自动生成，可改）', 'piNo'), piField('日期', 'date', { type: 'date' }),
+        piLangField()),
+      sec('卖家 Seller（填一次自动记住）'),
+      grid(piField('公司名', 'sellerCompany', { wide: true, placeholder: 'Your Company Co., Ltd.' }),
+        piField('电话 Phone', 'sellerPhone', { type: 'tel', placeholder: '+86 ...' }),
+        piField('WhatsApp（可填，自动记住）', 'sellerWhatsApp', { type: 'tel', placeholder: '填 WhatsApp 号码，可空' }),
+        piField('邮箱 Email（可填，自动记住）', 'sellerEmail', { type: 'email', placeholder: '填邮箱地址，可空' }),
+        piField('地址 Address', 'sellerAddress', { wide: true, area: true, rows: 2 })),
+      sec('买家 Buyer'),
+      grid(piField('买家姓名', 'buyerName'), piField('买家公司', 'buyerCompany'),
+        piField('国家', 'buyerCountry'), piField('电话 Phone', 'buyerPhone', { type: 'tel' }),
+        piField('WhatsApp（可填）', 'buyerWhatsApp', { type: 'tel', placeholder: '填买家 WhatsApp，可空' }),
+        piField('邮箱 Email（可填）', 'buyerEmail', { type: 'email', placeholder: '填买家邮箱，可空' }),
+        piField('地址 Address', 'buyerAddress', { wide: true, area: true, rows: 2 })),
+      sec('产品 Products（可加产品图）'), itemsBox, addItem,
+      sec('费用与条款'),
+      grid(freightF, piField('交货期 Delivery', 'delivery', { placeholder: '如：20 days after deposit' }),
+        piField('付款方式 Payment Terms', 'payment', { wide: true, placeholder: '如：30% deposit, 70% before shipment' })),
+      totals,
+      sec('银行 Bank（自己填，本地保存，不预填）'),
+      grid(piField('收款人 Beneficiary', 'bankBeneficiary'), piField('银行 Bank', 'bankName'),
+        piField('账号 Account No.', 'bankAccount'), piField('SWIFT', 'bankSwift')),
+      sec('备注 Notes'),
+      grid(piField('备注', 'notes', { wide: true, area: true, rows: 2 })),
+    );
+    const history = document.createElement('div'); history.className = 'dfy-pi-history';
+    const actions = document.createElement('div'); actions.className = 'dfy-pi-actions';
+    const mkAct = (label, cls, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.className = cls; b.onclick = fn;
+      return b;
+    };
+    actions.append(
+      mkAct('⬇ 生成 PI PDF', 'dfy-pi-primary', async () => {
+        const d = collectPi();
+        if (!validatePi(bar, d)) return;
+        try {
+          await downloadPiPdf(bar, d);
+          await savePi(bar, d, true);
+          showToast(bar, 'PI PDF 已下载，记得在 WhatsApp 里发给客户');
+        } catch (e) { showToast(bar, 'PDF 生成失败，试试「打印/另存」'); }
+      }),
+      mkAct('打印/另存 PDF', 'dfy-pi-ghost', async () => {
+        const d = collectPi();
+        if (!validatePi(bar, d)) return;
+        const w = window.open('', '_blank');
+        if (!w) { showToast(bar, '打印窗口被浏览器拦了，允许弹窗后再试'); return; }
+        w.document.write(piHtml(d));
+        w.document.close();
+        await savePi(bar, d, true);
+        setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* ignore */ } }, 350);
+      }),
+      mkAct('俄文摘要填入输入框', 'dfy-pi-ghost dfy-pi-summary-btn', async () => {
+        const d = collectPi();
+        if (!validatePi(bar, d)) return;
+        const el = getComposer();
+        if (!el) { showToast(bar, '先打开一个聊天'); return; }
+        const langName = { ru: '俄文', en: '英文', zh: '中文' }[piSummaryLang(d)];
+        if (setComposerText(el, piSummary(d))) {
+          await savePi(bar, d, true);
+          togglePiPanel(bar, false);
+          showToast(bar, langName + '摘要已填入，检查后点发送');
+          el.focus();
+        } else showToast(bar, '没写进输入框，请重试');
+      }),
+      mkAct('保存草稿', 'dfy-pi-ghost', async () => { await savePi(bar, collectPi(), false); }),
+    );
+    panel.append(head, scroll, history, actions);
+    document.body.appendChild(panel);
+    if (!panel.dataset.dfyCloseBound) {
+      panel.dataset.dfyCloseBound = '1';
+      document.addEventListener('pointerdown', (ev) => {
+        if (!panel.classList.contains('dfy-show')) return;
+        const t = ev.target;
+        if (t && t.closest && (t.closest('#dfy-pi') || t.closest('.dfy-pi-btn'))) return;
+        togglePiPanel(bar, false);
+      }, true);
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
+        ev.preventDefault(); ev.stopPropagation();
+        togglePiPanel(bar, false);
+      }, true);
+    }
+    return panel;
+  }
+  async function togglePiPanel(bar, force) {
+    const panel = ensurePiPanel(bar);
+    const show = force !== undefined ? force : !panel.classList.contains('dfy-show');
+    panel.classList.toggle('dfy-show', show);
+    const btn = bar.querySelector('.dfy-pi-btn');
+    if (btn) btn.classList.toggle('dfy-open', show);
+    if (show) {
+      togglePhrasePanel(bar, false);
+      await ensurePiData();
+      if (!panel.dataset.dfyFilled) {
+        panel.dataset.dfyFilled = '1';
+        fillPiForm(Object.assign({}, dfyPiSettings, {
+          piNo: piNextNo(), date: piToday(),
+          items: [{ model: '', spec: '', size: '', qty: '', price: '', image: '' }],
+        }));
+      }
+      positionPiPanel();
+    }
+  }
+
+  // ---------- v3.8 自动更新 ----------
+  // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
+  // 没配更新网址或助手没开时静默，不打扰。
+  const DFY_OWN_VERSION = (() => {
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.2.0'; }
+  })();
+  let dfyUpdateInfo = null; // {latest, notes}
+  const verNewer = (a, b) => {
+    const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '').split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+    }
+    return false;
+  };
+  function paintUpdateBtn() {
+    const btn = document.querySelector('#dfy-toolbar .dfy-update-btn');
+    if (!btn) return;
+    if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
+      btn.textContent = '更新 v' + dfyUpdateInfo.latest;
+      btn.title = '有新版 v' + dfyUpdateInfo.latest + (dfyUpdateInfo.notes ? '：' + dfyUpdateInfo.notes : '') + '。点一下自动下载覆盖（旧版会备份）';
+      btn.classList.add('dfy-show');
+    } else {
+      btn.classList.remove('dfy-show');
+    }
+  }
+  let dfyCheckingUpdate = false;
+  async function checkForUpdate(manual) {
+    if (dfyCheckingUpdate) return;
+    dfyCheckingUpdate = true;
+    const bar = document.getElementById('dfy-toolbar');
+    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
+    if (manual && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
+    try {
+      const r = await helperRequest('update-check', null, !!manual);
+      const u = (r && r.update) || {};
+      dfyUpdateInfo = (u.configured && u.latest) ? { latest: u.latest, notes: u.notes || '' } : null;
+      paintUpdateBtn();
+      const hasNew = dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION);
+      if (bar && manual) {
+        showToast(bar, hasNew
+          ? '发现新版 v' + dfyUpdateInfo.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级'
+          : u.error ? '查更新失败：' + String(u.error).slice(0, 80)
+          : '已是最新版 v' + DFY_OWN_VERSION + (u.checked_at ? '（' + String(u.checked_at).slice(11, 19) + ' 检查）' : ''));
+      } else if (hasNew && bar) {
+        const key = 'dfyUpdateToasted-' + dfyUpdateInfo.latest;
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          showToast(bar, '翻译助手有新版 v' + dfyUpdateInfo.latest + '，点工具栏「更新」即可');
+        }
+      }
+    } catch (e) {
+      if (manual && bar) showToast(bar, '查更新失败：' + classifyHelperError(e) + '（先双击 helper/启动语音助手.bat）');
+    } finally {
+      dfyCheckingUpdate = false;
+      if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    }
+  }
+  // 更新进度卡（v4.0.1 起）：轮询助手 /update/status，显示阶段/文件数/百分比/倒计时
+  function showUpdateProgress(bar, latest) {
+    let card = document.getElementById('dfy-update-progress');
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'dfy-update-progress';
+      card.innerHTML = '<div class="dfy-upd-head"><span class="dfy-upd-title"></span>'
+        + '<span class="dfy-upd-pct">0%</span></div>'
+        + '<div class="dfy-upd-msg">检查更新中…</div>'
+        + '<div class="dfy-upd-sub"></div>'
+        + '<div class="dfy-upd-track"><div class="dfy-upd-fill"></div></div>'
+        + '<button type="button" class="dfy-upd-close">知道了</button>';
+      card.querySelector('.dfy-upd-close').onclick = () => card.remove();
+      document.body.appendChild(card);
+    }
+    card.className = '';
+    card.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+    card.querySelector('.dfy-upd-title').textContent = '更新到 v' + latest;
+    const r = bar.getBoundingClientRect();
+    card.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 368))) + 'px';
+    card.style.bottom = Math.round(window.innerHeight - r.top + 10) + 'px';
+    return {
+      card,
+      set(percent, msg, sub, indeterminate) {
+        const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+        card.classList.toggle('dfy-indeterminate', !!indeterminate);
+        card.querySelector('.dfy-upd-fill').style.width = pct + '%';
+        card.querySelector('.dfy-upd-pct').textContent = indeterminate ? '…' : pct + '%';
+        if (msg) card.querySelector('.dfy-upd-msg').textContent = msg;
+        card.querySelector('.dfy-upd-sub').textContent = sub || '';
+        return pct;
+      },
+      error(msg, sub) {
+        card.classList.remove('dfy-indeterminate');
+        card.classList.add('dfy-error');
+        card.querySelector('.dfy-upd-title').textContent = '更新失败';
+        card.querySelector('.dfy-upd-pct').textContent = '✕';
+        card.querySelector('.dfy-upd-msg').textContent = msg;
+        card.querySelector('.dfy-upd-sub').textContent = sub || '旧版没动，可以照常使用；也可以双击 helper/更新扩展.bat 再试。';
+      },
+      remove() { card.remove(); },
+    };
+  }
+  async function applyUpdateFromToolbar(bar, btn) {
+    const latest = dfyUpdateInfo && dfyUpdateInfo.latest;
+    if (!confirm('更新到 v' + latest + '？\n助手会自动下载并覆盖旧文件（旧版会先备份），不用您手动解压。')) return;
+    btn.disabled = true; btn.textContent = '更新中 0%';
+    const ui = showUpdateProgress(bar, latest);
+    ui.set(3, '检查更新中…', '正在连接语音助手');
+    const t0 = Date.now();
+    let settled = false;
+    let sawStatus = false;
+    const applyPromise = helperRequest('update-apply')
+      .then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
+    // 轮询进度（旧助手没有 /update/status 时退化为不确定进度+已等秒数，不假装百分比）
+    while (!settled) {
+      const raced = await Promise.race([
+        applyPromise.then((v) => ({ done: true, v })),
+        new Promise((res) => setTimeout(() => res({ done: false }), 450)),
+      ]);
+      if (raced.done) { settled = true; var outcome = raced.v; break; }
+      const waited = Math.round((Date.now() - t0) / 1000);
+      try {
+        const st = await helperRequest('update-status');
+        const pr = (st && st.progress) || null;
+        if (pr && pr.phase && pr.phase !== 'idle') {
+          sawStatus = true;
+          const files = pr.total ? ('文件 ' + (pr.done || 0) + '/' + pr.total) : '';
+          const pct = ui.set(pr.percent, pr.message || '更新中…',
+            [files, pr.current || '', '已等 ' + waited + ' 秒'].filter(Boolean).join(' · '));
+          btn.textContent = '更新中 ' + pct + '%';
+          if (pr.phase === 'error') { /* 等 applyPromise 把错误带回来统一处理 */ }
+        } else if (!sawStatus) {
+          ui.set(0, '下载更新中…', '已等 ' + waited + ' 秒', true);
+          btn.textContent = '更新中… ' + waited + 's';
+        }
+      } catch (e) {
+        if (!sawStatus) {
+          ui.set(0, '下载更新中…', '已等 ' + waited + ' 秒（旧助手不支持进度明细，更新完自动显示结果）', true);
+          btn.textContent = '更新中… ' + waited + 's';
+        }
+      }
+    }
+    if (outcome.ok && outcome.r && outcome.r.updated) {
+      const r = outcome.r;
+      btn.textContent = '更新完成 100%';
+      const note = r.helper_updated
+        ? '语音助手也有更新：更新后双击 helper/启动语音助手.bat 一次（后台运行，不用留黑窗口）'
+        : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
+      for (let n = 3; n >= 1; n--) {
+        ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note);
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+      ui.remove();
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+        try { await chrome.runtime.sendMessage({ type: 'dfy-reload' }); } catch (e) { /* 重载中 */ }
+      } else {
+        location.reload();
+      }
+    } else if (outcome.ok) {
+      ui.set(100, (outcome.r && outcome.r.message) || '已经是最新版', '');
+      btn.disabled = false; paintUpdateBtn();
+      setTimeout(() => ui.remove(), 2500);
+    } else {
+      btn.disabled = false; paintUpdateBtn();
+      ui.error(classifyHelperError(outcome.e));
+    }
+  }
+
+
+  // 苹果玻璃放大镜：指针越靠近按钮中心，按钮鼓得越大（透镜感），邻居轻微跟随；
+  // 镜面高光位置经 CSS 变量跟随指针。纯 transform，不引起布局跳动。
+  function attachLens(bar) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let raf = 0;
+    const clear = () => {
+      bar.querySelectorAll('button').forEach((b) => {
+        b.style.transform = '';
+        b.style.removeProperty('--dfy-mx');
+        b.style.removeProperty('--dfy-my');
+      });
+    };
+    bar.addEventListener('pointermove', (e) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        bar.querySelectorAll('button').forEach((b) => {
+          if (b.offsetParent === null && getComputedStyle(b).display === 'none') return;
+          const r = b.getBoundingClientRect();
+          if (!r.width) return;
+          const dx = e.clientX - (r.left + r.width / 2);
+          const dy = e.clientY - (r.top + r.height / 2);
+          const fall = Math.exp(-((dx / 58) ** 2) - ((dy / 42) ** 2));
+          const scale = 1 + 0.15 * fall;
+          b.style.transform = 'translateY(' + (-3.5 * fall).toFixed(2) + 'px) scale(' + scale.toFixed(3) + ')';
+          if (Math.abs(dx) <= r.width / 2 && Math.abs(dy) <= r.height / 2 + 6) {
+            b.style.setProperty('--dfy-mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+            b.style.setProperty('--dfy-my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+          }
+        });
+      });
+    });
+    bar.addEventListener('pointerleave', clear);
+  }
+
+  // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
+  function applyGlassTransparency(v) {
+    const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+    const alpha = 0.92 - 0.54 * t;          // .92 -> .38
+    const blur = Math.round(8 + 24 * t);    // 8px -> 32px
+    const root = document.documentElement.style;
+    root.setProperty('--dfy-alpha', alpha.toFixed(3));
+    root.setProperty('--dfy-alpha-l', Math.min(0.98, alpha + 0.06).toFixed(3));
+    root.setProperty('--dfy-blur', blur + 'px');
+  }
+  function glassTransparency() {
+    try {
+      const v = localStorage.getItem('dfyGlassTransparency');
+      if (v !== null && v !== '') return Math.max(0, Math.min(100, Number(v) || 0));
+    } catch (e) {}
+    return 45;
+  }
+
+  function ensureToolbar() {
+    const composer = getComposer();
+    let bar = document.getElementById('dfy-toolbar');
+    if (!composer) { if (bar) bar.style.display = 'none'; return; }
+    if (bar) { positionToolbar(bar); return; }
+    ensureStyle();
+    bar = document.createElement('div');
+    bar.id = 'dfy-toolbar';
+    bar.dataset.dfyV = '4.2.0';
+    bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
+    const seg = document.createElement('div');
+    seg.className = 'dfy-seg';
+    seg.setAttribute('role', 'tablist');
+    const mk = (label) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      return b;
+    };
+    const btnRu = mk('发俄文'); const btnEn = mk('发英文');
+    seg.append(btnRu, btnEn);
+    const btnGo = document.createElement('button');
+    btnGo.type = 'button';
+    btnGo.className = 'dfy-go';
+    btnGo.innerHTML = DFY_ICON_SWAP;
+    const goLabel = document.createElement('span');
+    goLabel.textContent = '中文→译文';
+    btnGo.appendChild(goLabel);
+    const btnPhrase = document.createElement('button');
+    btnPhrase.type = 'button';
+    btnPhrase.className = 'dfy-phrase-btn';
+    btnPhrase.textContent = '话术';
+    btnPhrase.title = '常用话术：点一条自动译成俄文/英文填入，可自己增删改';
+    btnPhrase.onclick = () => togglePhrasePanel(bar);
+    const btnPi = document.createElement('button');
+    btnPi.type = 'button';
+    btnPi.className = 'dfy-pi-btn';
+    btnPi.textContent = 'PI';
+    btnPi.title = '自动 PI：填买家/产品/价格，生成英俄双语 PI PDF，可带产品图';
+    btnPi.onclick = () => togglePiPanel(bar);
+    const btnAuto = document.createElement('button');
+    btnAuto.type = 'button';
+    btnAuto.className = 'dfy-auto';
+    btnAuto.title = '自动翻译外文消息（开/关）';
+    btnAuto.innerHTML = '<span class="dfy-dot"></span><span>自动译</span>';
+    const paintAuto = () => {
+      btnAuto.classList.toggle('dfy-on', autoTranslate);
+      btnAuto.setAttribute('aria-pressed', String(autoTranslate));
+    };
+    btnAuto.onclick = () => {
+      autoTranslate = !autoTranslate;
+      try { localStorage.setItem('dfyAutoTranslate', autoTranslate ? '1' : '0'); } catch (e) {}
+      document.body.classList.toggle('dfy-auto-off', !autoTranslate);
+      paintAuto();
+      showToast(bar, autoTranslate ? '自动翻译已开' : '自动翻译已关（已有译文已隐藏）');
+      if (autoTranslate) scan();
+    };
+    paintAuto();
+    const btnMine = document.createElement('button');
+    btnMine.type = 'button';
+    btnMine.className = 'dfy-auto';
+    btnMine.title = '自己发的外文消息也显示中文译文（开/关）';
+    btnMine.innerHTML = '<span class="dfy-dot"></span><span>译我的</span>';
+    const paintMine = () => {
+      btnMine.classList.toggle('dfy-on', translateMine);
+      btnMine.setAttribute('aria-pressed', String(translateMine));
+    };
+    btnMine.onclick = () => {
+      translateMine = !translateMine;
+      try { localStorage.setItem('dfyTranslateMine', translateMine ? '1' : '0'); } catch (e) {}
+      document.body.classList.toggle('dfy-mine-off', !translateMine);
+      paintMine();
+      showToast(bar, translateMine ? '自己发的消息也翻译' : '自己发的消息不翻译');
+      if (translateMine) scan();
+    };
+    paintMine();
+    const btnUpdate = document.createElement('button');
+    btnUpdate.type = 'button';
+    btnUpdate.className = 'dfy-update-btn';
+    btnUpdate.textContent = '更新';
+    btnUpdate.onclick = () => applyUpdateFromToolbar(bar, btnUpdate);
+    const btnCheck = document.createElement('button');
+    btnCheck.type = 'button';
+    btnCheck.className = 'dfy-check-btn';
+    btnCheck.textContent = '检查更新';
+    btnCheck.title = '立即多线路检查新版（绕过缓存）';
+    btnCheck.onclick = () => checkForUpdate(true);
+    const glassCtl = document.createElement('label');
+    glassCtl.className = 'dfy-glass-ctl';
+    glassCtl.title = '玻璃通透感：往右更通透（更透明+更模糊），自动记住';
+    const glassLabel = document.createElement('span');
+    glassLabel.textContent = '通透';
+    const glassRange = document.createElement('input');
+    glassRange.type = 'range';
+    glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
+    glassRange.value = String(glassTransparency());
+    glassRange.setAttribute('aria-label', '玻璃通透感');
+    glassRange.addEventListener('input', () => {
+      applyGlassTransparency(glassRange.value);
+      try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
+    });
+    glassCtl.append(glassLabel, glassRange);
+    const btnMin = document.createElement('button');
+    btnMin.type = 'button';
+    btnMin.className = 'dfy-min';
+    btnMin.textContent = '–';
+    btnMin.title = '收起/展开翻译栏';
+    btnMin.onclick = () => {
+      const collapsed = bar.classList.toggle('dfy-collapsed');
+      btnMin.textContent = collapsed ? '译' : '–';
+      if (collapsed) { togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
+      positionToolbar(bar);
+    };
+    const paint = () => {
+      btnRu.classList.toggle('dfy-active', outLang === 'ru');
+      btnEn.classList.toggle('dfy-active', outLang === 'en');
+      btnRu.setAttribute('aria-pressed', String(outLang === 'ru'));
+      btnEn.setAttribute('aria-pressed', String(outLang === 'en'));
+    };
+    btnRu.onclick = () => { outLang = 'ru'; try { localStorage.setItem('dfyOutLang', 'ru'); } catch (e) {} paint(); };
+    btnEn.onclick = () => { outLang = 'en'; try { localStorage.setItem('dfyOutLang', 'en'); } catch (e) {} paint(); };
+    btnGo.onclick = async () => {
+      const el = getComposer(); if (!el) return;
+      const text = (el.innerText || '').trim();
+      if (!text) { showToast(bar, '先输入中文'); return; }
+      if (!isChinese(text)) { showToast(bar, '输入框里不是中文，未翻译'); return; }
+      btnGo.disabled = true; goLabel.textContent = '翻译中…';
+      try {
+        const out = await translate(text, 'zh-CN', outLang);
+        if (setComposerText(el, out)) {
+          showToast(bar, '已译好，检查后点发送');
+        } else {
+          // 回读校验没通过：绝不谎报已译。尝试把原文写回，避免输入框留半截译文。
+          if (composerText(el) !== normCmp(text)) setComposerText(el, text);
+          showToast(bar, '译文没写进输入框，原文保留，请重试');
+        }
+      } catch (e) {
+        showToast(bar, '翻译失败，稍后再试，原文未动');
+      }
+      btnGo.disabled = false; goLabel.textContent = '中文→译文';
+    };
+    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, glassCtl, btnMin);
+    paint();
+    applyGlassTransparency(glassTransparency());
+    attachLens(bar);
+    document.body.appendChild(bar);
+    positionToolbar(bar);
+    paintUpdateBtn();
+  }
+
+  let timer = null;
+  function scan() {
+    try {
+      if (autoTranslate) collectRows().forEach(processRow);
+      scanVoice();
+      ensureToolbar();
+    } catch (e) { /* 页面结构变化时不抛错，下轮重试 */ }
+  }
+  function schedule() { // 防抖400ms：合并 WA 的连续重渲染，只扫一次（v3.4 语音更快被发现）
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; scan(); }, 400);
+  }
+  const isOwnNode = (n) => n.nodeType === 1 &&
+    (n.classList.contains('dfy-translation') || n.classList.contains('dfy-voice-wrap') ||
+     n.id === 'dfy-toolbar' || n.id === 'dfy-toast' || n.id === 'dfy-phrases' || n.id === 'dfy-pi' || n.id === 'dfy-update-progress' || (n.closest && n.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')));
+  new MutationObserver((mutations) => {
+    // 只对 WA 自己的变化反应；我们插入译文/按钮/工具栏引起的变化一律忽略，断开跳动循环
+    const relevant = mutations.some((m) => {
+      if (m.target && m.target.closest && m.target.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')) return false;
+      const nodes = [...m.addedNodes, ...m.removedNodes];
+      return nodes.some((n) => !isOwnNode(n));
+    });
+    if (relevant) schedule();
+  }).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('resize', schedule);
+  // 滚动只重定位工具栏，不全量扫描（滚动中反复扫是跳动来源之一）
+  let scrollRaf = false;
+  window.addEventListener('scroll', () => {
+    if (scrollRaf) return; scrollRaf = true;
+    requestAnimationFrame(() => {
+      scrollRaf = false;
+      const bar = document.getElementById('dfy-toolbar');
+      if (bar) positionToolbar(bar);
+    });
+  }, true);
+  setInterval(scan, 8000); // 低频兜底；已译行同hash直接跳过，不碰DOM
+  scan();
+  setTimeout(() => checkForUpdate(false), 1500); // 打开页面即查（多线路取最高版）
+  setInterval(() => checkForUpdate(false), 5 * 60 * 1000); // 每5分钟查一次
+})();

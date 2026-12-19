@@ -12,8 +12,9 @@ from datetime import datetime
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -222,13 +223,47 @@ def _mirror_url(url):
         return "https://raw.githubusercontent.com/%s/%s/%s/%s" % m.groups()
     return ""
 
+_JSDELIVR_HOSTS = ("gcore.jsdelivr.net", "testingcf.jsdelivr.net",
+                   "fastly.jsdelivr.net", "cdn.jsdelivr.net")
+
 def _url_candidates(url):
-    """下载候选地址：jsDelivr 优先（raw 在国内超时），原地址兜底，去重。"""
+    """下载候选：多个 jsDelivr 边缘节点 + raw 兜底。
+    实测 cdn 主节点 @main 分支缓存可停在旧版数小时，而 gcore/testingcf/fastly
+    往往已刷新——多路并行查、取最高版本，才不会漏新版。"""
     out = []
-    for u in (_mirror_url(url) if "raw.githubusercontent.com" in (url or "") else "", url, _mirror_url(url)):
+    m = re.match(r"https://(?:cdn|gcore|testingcf|fastly)\.jsdelivr\.net/gh/([^/]+)/([^@/]+)@([^/]+)/(.+)$", url or "")
+    if not m:
+        m2 = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url or "")
+        if m2: m = m2
+    if m:
+        owner, repo, ref, path = m.groups()
+        for host in _JSDELIVR_HOSTS:
+            out.append(f"https://{host}/gh/{owner}/{repo}@{ref}/{path}")
+        out.append(f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}")
+    for u in (url, _mirror_url(url)):
         if u and u not in out:
             out.append(u)
     return out
+
+def _manifest_candidates(url):
+    """清单候选：update.json 与 version.json 两名 × 多 CDN 节点 + raw，去重保序。"""
+    out = []
+    bases = [url]
+    if url.endswith("/update.json"):
+        bases.append(url[:-len("update.json")] + "version.json")
+    elif url.endswith("/version.json"):
+        bases.insert(0, url[:-len("version.json")] + "update.json")
+    for b in bases:
+        for u in _url_candidates(b):
+            if u not in out:
+                out.append(u)
+    return out
+
+def _cache_bust(url):
+    if not re.match(r"^https?://", url or ""):
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}t={int(time.time() * 1000)}"
 
 def load_update_config():
     cfg = {}
@@ -277,7 +312,10 @@ def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
     else:
         if not re.match(r"^(https?|file)://", url):
             raise UpdateError("更新地址不是 http(s) 网址：" + url[:80])
-        req = urllib.request.Request(url, headers={"User-Agent": "dfy-voice-helper/" + VERSION})
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "dfy-voice-helper/" + VERSION,
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = r.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -285,31 +323,47 @@ def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
     return data
 
 def check_update(force=False):
-    """返回 {configured, current, latest, update_available, notes, error}，结果缓存10分钟。"""
+    """多路并行查清单（多 CDN 节点 × update/version 两名 + raw），取最高版本。
+    单节点分支缓存停旧版时其它节点能救回来；结果只缓存60秒，force 时绕过。"""
     now = time.time()
-    if not force and _update_cache["data"] is not None and now - _update_cache["at"] < 600:
+    if not force and _update_cache["data"] is not None and now - _update_cache["at"] < 60:
         return _update_cache["data"]
     cfg = load_update_config()
     cur = current_extension_version()
     out = {"configured": bool(cfg["manifest_url"]), "current": cur, "latest": None,
-           "update_available": False, "notes": "", "error": ""}
+           "update_available": False, "notes": "", "error": "",
+           "checked_at": datetime.now().isoformat(timespec="seconds"),
+           "source": "", "attempts": 0, "ok_sources": 0}
     if cfg["manifest_url"]:
-        last_err = None
-        for cand in _url_candidates(cfg["manifest_url"]):
-            try:
-                man = json.loads(_fetch_bytes(cand, timeout=15).decode("utf-8"))
-                latest = str(man.get("version") or "")
-                if not latest or not (man.get("files") or man.get("zip_url")):
-                    raise UpdateError("version.json 缺 version 或 files/zip_url")
-                out.update(latest=latest, notes=str(man.get("notes") or ""),
-                           update_available=_ver_tuple(latest) > _ver_tuple(cur),
-                           _manifest=man, _manifest_url=cand)
-                last_err = None
-                break
-            except Exception as e:
-                last_err = e
-        if last_err is not None:
-            out["error"] = str(last_err)[:200]
+        cands = _manifest_candidates(cfg["manifest_url"])
+        out["attempts"] = len(cands)
+        results, errors = [], []
+        def _one(cand):
+            man = json.loads(_fetch_bytes(_cache_bust(cand), timeout=10).decode("utf-8"))
+            latest = str(man.get("version") or "")
+            if not latest or not (man.get("files") or man.get("zip_url")):
+                raise UpdateError("清单缺 version 或 files/zip_url")
+            return cand, man, latest
+        with ThreadPoolExecutor(max_workers=min(10, len(cands))) as ex:
+            futs = {ex.submit(_one, c): c for c in cands}
+            for fut in as_completed(futs):
+                try:
+                    results.append(fut.result())
+                except Exception as e:
+                    errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
+        out["ok_sources"] = len(results)
+        if results:
+            # 最高版本优先；同版本按候选顺序（gcore update.json 最前）取
+            order = {c: i for i, c in enumerate(cands)}
+            cand, man, latest = max(results,
+                key=lambda r: (_ver_tuple(r[2]), -order.get(r[0], 99)))
+            out.update(latest=latest, notes=str(man.get("notes") or ""),
+                       update_available=_ver_tuple(latest) > _ver_tuple(cur),
+                       source=cand, _manifest=man, _manifest_url=cand)
+            if errors:
+                out["error"] = ""  # 有一路通就够，失败线路不吓用户
+        elif errors:
+            out["error"] = "所有更新线路都失败（" + "；".join(errors[:3]) + "）"
     _update_cache.update(at=now, data=out)
     return out
 

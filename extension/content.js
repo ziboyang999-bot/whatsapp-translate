@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v4.1.0（大肥鱼）
+// WhatsApp 翻译助手 v4.2.0（大肥鱼）
+// v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
 // v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
 // v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
 // v4.0.0：UI 改 Apple 液态玻璃风（毛玻璃模糊/高光边缘/折射渐变/弹性动画，深浅主题），功能不变。
@@ -173,6 +174,14 @@
   #dfy-toolbar .dfy-update-btn:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-update-btn:disabled{ opacity:.5; cursor:default; transform:none; }
   #dfy-toolbar .dfy-update-btn.dfy-show{ display:inline-flex; }
+  #dfy-toolbar .dfy-check-btn{
+    appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
+    border-radius:999px; padding:6px 8px; font-size:11px; font-weight:500;
+    cursor:pointer; white-space:nowrap; font-family:inherit;
+  }
+  #dfy-toolbar .dfy-check-btn:hover{ color:var(--dfy-text); background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-check-btn:disabled{ opacity:.5; cursor:default; }
+  #dfy-toolbar.dfy-collapsed .dfy-check-btn{ display:none; }
   /* 苹果玻璃放大镜：透镜鼓起（JS 按指针距离缩放）+ 镜面高光跟随指针 + 弹簧回弹 */
   #dfy-toolbar > button, #dfy-toolbar .dfy-seg button{
     position:relative; overflow:hidden; transform-origin:center 60%;
@@ -1256,13 +1265,14 @@
     'update-status': ['/update/status', 'GET', 5000],
     transcribe: ['/transcribe', 'POST', 180000],
   };
-  async function helperRequest(kind, blob) {
+  async function helperRequest(kind, blob, force) {
     const inExt = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage;
     if (inExt) {
       const msg = { type: kind === 'health' ? 'dfy-helper-health'
         : kind === 'update-check' ? 'dfy-update-check'
         : kind === 'update-apply' ? 'dfy-update-apply'
         : kind === 'update-status' ? 'dfy-update-status' : 'dfy-helper-transcribe' };
+      if (force) msg.force = true;
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
       let resp;
       try { resp = await chrome.runtime.sendMessage(msg); }
@@ -1280,7 +1290,7 @@
         opts.headers = { 'Content-Type': blob.type || 'audio/ogg' };
         opts.body = blob;
       }
-      const r = await fetch('http://127.0.0.1:8765' + route[0], opts);
+      const r = await fetch('http://127.0.0.1:8765' + route[0] + (force && kind === 'update-check' ? '?force=1&t=' + Date.now() : ''), { cache: 'no-store', ...opts });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || ('助手返回 HTTP ' + r.status));
       return data;
@@ -2825,7 +2835,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.1.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.2.0'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2847,21 +2857,37 @@
       btn.classList.remove('dfy-show');
     }
   }
-  async function checkForUpdate() {
+  let dfyCheckingUpdate = false;
+  async function checkForUpdate(manual) {
+    if (dfyCheckingUpdate) return;
+    dfyCheckingUpdate = true;
+    const bar = document.getElementById('dfy-toolbar');
+    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
+    if (manual && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
     try {
-      const r = await helperRequest('update-check');
+      const r = await helperRequest('update-check', null, !!manual);
       const u = (r && r.update) || {};
       dfyUpdateInfo = (u.configured && u.latest) ? { latest: u.latest, notes: u.notes || '' } : null;
       paintUpdateBtn();
-      if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
+      const hasNew = dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION);
+      if (bar && manual) {
+        showToast(bar, hasNew
+          ? '发现新版 v' + dfyUpdateInfo.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级'
+          : u.error ? '查更新失败：' + String(u.error).slice(0, 80)
+          : '已是最新版 v' + DFY_OWN_VERSION + (u.checked_at ? '（' + String(u.checked_at).slice(11, 19) + ' 检查）' : ''));
+      } else if (hasNew && bar) {
         const key = 'dfyUpdateToasted-' + dfyUpdateInfo.latest;
         if (!sessionStorage.getItem(key)) {
           sessionStorage.setItem(key, '1');
-          const bar = document.getElementById('dfy-toolbar');
-          if (bar) showToast(bar, '翻译助手有新版 v' + dfyUpdateInfo.latest + '，点工具栏「更新」即可');
+          showToast(bar, '翻译助手有新版 v' + dfyUpdateInfo.latest + '，点工具栏「更新」即可');
         }
       }
-    } catch (e) { /* 助手没开/没配网址：静默 */ }
+    } catch (e) {
+      if (manual && bar) showToast(bar, '查更新失败：' + classifyHelperError(e) + '（先双击 helper/启动语音助手.bat）');
+    } finally {
+      dfyCheckingUpdate = false;
+      if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    }
   }
   // 更新进度卡（v4.0.1 起）：轮询助手 /update/status，显示阶段/文件数/百分比/倒计时
   function showUpdateProgress(bar, latest) {
@@ -3034,7 +3060,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.1.0';
+    bar.dataset.dfyV = '4.2.0';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';
@@ -3107,6 +3133,12 @@
     btnUpdate.className = 'dfy-update-btn';
     btnUpdate.textContent = '更新';
     btnUpdate.onclick = () => applyUpdateFromToolbar(bar, btnUpdate);
+    const btnCheck = document.createElement('button');
+    btnCheck.type = 'button';
+    btnCheck.className = 'dfy-check-btn';
+    btnCheck.textContent = '检查更新';
+    btnCheck.title = '立即多线路检查新版（绕过缓存）';
+    btnCheck.onclick = () => checkForUpdate(true);
     const glassCtl = document.createElement('label');
     glassCtl.className = 'dfy-glass-ctl';
     glassCtl.title = '玻璃通透感：往右更通透（更透明+更模糊），自动记住';
@@ -3161,7 +3193,7 @@
       }
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
-    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, glassCtl, btnMin);
+    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, glassCtl, btnMin);
     paint();
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
@@ -3207,6 +3239,6 @@
   }, true);
   setInterval(scan, 8000); // 低频兜底；已译行同hash直接跳过，不碰DOM
   scan();
-  setTimeout(checkForUpdate, 3000); // v3.8：打开页面后查一次更新，之后每30分钟查一次
-  setInterval(checkForUpdate, 30 * 60 * 1000);
+  setTimeout(() => checkForUpdate(false), 1500); // 打开页面即查（多线路取最高版）
+  setInterval(() => checkForUpdate(false), 5 * 60 * 1000); // 每5分钟查一次
 })();

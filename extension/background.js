@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v4.1.0
+// WhatsApp 翻译助手 background service worker v4.2.0
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 const HELPER = 'http://127.0.0.1:8765';
@@ -16,7 +16,7 @@ async function helperFetch(path, opts, timeoutMs) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetch(HELPER + path, { ...opts, signal: ctl.signal });
+    const r = await fetch(HELPER + path, { cache: 'no-store', ...opts, signal: ctl.signal });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, status: r.status, error: (data && data.error) || ('助手返回 HTTP ' + r.status) };
     return { ok: true, status: r.status, data };
@@ -46,7 +46,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type !== 'dfy-helper-transcribe' && !MSG_ROUTES[msg.type]) return;
   (async () => {
     if (MSG_ROUTES[msg.type]) {
-      const [path, method, timeout] = MSG_ROUTES[msg.type];
+      let [path, method, timeout] = MSG_ROUTES[msg.type];
+      if (msg.force && path === '/update/check') path += '?force=1&t=' + Date.now();
       sendResponse(await helperFetch(path, { method }, timeout));
       return;
     }
