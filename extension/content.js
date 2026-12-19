@@ -1,5 +1,5 @@
 // WhatsApp 翻译助手 v4.1.0（大肥鱼）
-// v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针），黑白灰无绿色渐变，功能不变。
+// v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
 // v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
 // v4.0.0：UI 改 Apple 液态玻璃风（毛玻璃模糊/高光边缘/折射渐变/弹性动画，深浅主题），功能不变。
 // v3.9.1：自动更新改走 jsDelivr 镜像（raw.githubusercontent 在国内 SSL 超时），旧 raw 配置自动迁移+双路回退。
@@ -43,8 +43,8 @@
   /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
   @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
   #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress{
-    -webkit-backdrop-filter: blur(20px) saturate(120%);
-    backdrop-filter: blur(20px) saturate(120%);
+    -webkit-backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
+    backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
   }
   /* ---------- 工具栏 ---------- */
   #dfy-toolbar{
@@ -58,7 +58,7 @@
     padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
     background:
       linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,.62);
+      rgba(28,28,30,var(--dfy-alpha,.62));
     border:1px solid var(--dfy-line);
     border-radius:999px;
     box-shadow:
@@ -84,7 +84,7 @@
     --dfy-inv-bg:#1d1d1f; --dfy-inv-text:#f5f5f7;
     background:
       linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0) 55%),
-      rgba(250,250,252,.68);
+      rgba(250,250,252,var(--dfy-alpha-l,.68));
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.9),
       inset 0 -1px 0 rgba(120,140,190,.10),
@@ -200,13 +200,38 @@
     transform:scale(.93) !important;
     transition:transform .16s cubic-bezier(.34,1.56,.64,1);
   }
+  /* 玻璃通透感滑杆 */
+  #dfy-toolbar .dfy-glass-ctl{
+    display:inline-flex; align-items:center; gap:5px; flex:none;
+    padding:0 4px 0 8px; color:var(--dfy-sub); font-size:11px; white-space:nowrap;
+  }
+  #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]{
+    -webkit-appearance:none; appearance:none; width:58px; height:4px; border-radius:999px;
+    background:linear-gradient(90deg, var(--dfy-text), rgba(127,127,127,.25));
+    outline:none; cursor:pointer; margin:0;
+  }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
+    -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
+    border:1px solid rgba(127,127,127,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+    transition:transform .25s cubic-bezier(.34,1.56,.64,1);
+  }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.25); }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-moz-range-thumb{
+    width:14px; height:14px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
+    border:1px solid rgba(127,127,127,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+  }
   /* ---------- toast ---------- */
   #dfy-toast{
     position:fixed; z-index:10000; max-width:min(92vw,420px); box-sizing:border-box;
     padding:8px 15px; border-radius:999px; font-size:12px; line-height:1.4; color:#f5f5f7;
     background:
       linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,.74);
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .12));
     border:1px solid rgba(255,255,255,.14);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 8px 28px rgba(0,0,0,.28),
       0 0 36px rgba(175,195,235,.16);
@@ -272,7 +297,7 @@
     background:
       linear-gradient(160deg, rgba(190,205,245,.14), rgba(255,255,255,0) 45%),
       linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
-      rgba(28,28,30,.70);
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .08));
     border:1px solid rgba(255,255,255,.16);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.30), 0 16px 44px rgba(0,0,0,.32),
       0 0 54px rgba(175,195,235,.20);
@@ -283,7 +308,7 @@
     --dfy-u-track:rgba(0,0,0,.09); --dfy-u-fill:#1d1d1f;
     background:
       linear-gradient(160deg, rgba(180,198,240,.20), rgba(255,255,255,0) 45%),
-      rgba(250,250,252,.78);
+      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .10));
     border-color:rgba(0,0,0,.09);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 16px 44px rgba(0,0,0,.14),
       0 0 54px rgba(160,180,225,.26);
@@ -327,7 +352,7 @@
       radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,.13), rgba(185,202,242,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,216,182,.08), rgba(242,216,182,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 32%),
-      rgba(28,28,30,.68);
+      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .06));
     border:1px solid var(--dfy-p-line); border-radius:20px;
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.30),
@@ -349,7 +374,7 @@
       radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,.20), rgba(175,196,240,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,214,178,.14), rgba(242,214,178,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,0) 32%),
-      rgba(250,250,252,.74);
+      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .06));
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.95),
       0 16px 48px rgba(0,0,0,.14),
@@ -2983,6 +3008,24 @@
     bar.addEventListener('pointerleave', clear);
   }
 
+  // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
+  function applyGlassTransparency(v) {
+    const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+    const alpha = 0.92 - 0.54 * t;          // .92 -> .38
+    const blur = Math.round(8 + 24 * t);    // 8px -> 32px
+    const root = document.documentElement.style;
+    root.setProperty('--dfy-alpha', alpha.toFixed(3));
+    root.setProperty('--dfy-alpha-l', Math.min(0.98, alpha + 0.06).toFixed(3));
+    root.setProperty('--dfy-blur', blur + 'px');
+  }
+  function glassTransparency() {
+    try {
+      const v = localStorage.getItem('dfyGlassTransparency');
+      if (v !== null && v !== '') return Math.max(0, Math.min(100, Number(v) || 0));
+    } catch (e) {}
+    return 45;
+  }
+
   function ensureToolbar() {
     const composer = getComposer();
     let bar = document.getElementById('dfy-toolbar');
@@ -3064,6 +3107,21 @@
     btnUpdate.className = 'dfy-update-btn';
     btnUpdate.textContent = '更新';
     btnUpdate.onclick = () => applyUpdateFromToolbar(bar, btnUpdate);
+    const glassCtl = document.createElement('label');
+    glassCtl.className = 'dfy-glass-ctl';
+    glassCtl.title = '玻璃通透感：往右更通透（更透明+更模糊），自动记住';
+    const glassLabel = document.createElement('span');
+    glassLabel.textContent = '通透';
+    const glassRange = document.createElement('input');
+    glassRange.type = 'range';
+    glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
+    glassRange.value = String(glassTransparency());
+    glassRange.setAttribute('aria-label', '玻璃通透感');
+    glassRange.addEventListener('input', () => {
+      applyGlassTransparency(glassRange.value);
+      try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
+    });
+    glassCtl.append(glassLabel, glassRange);
     const btnMin = document.createElement('button');
     btnMin.type = 'button';
     btnMin.className = 'dfy-min';
@@ -3103,8 +3161,9 @@
       }
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
-    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnMin);
+    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, glassCtl, btnMin);
     paint();
+    applyGlassTransparency(glassTransparency());
     attachLens(bar);
     document.body.appendChild(bar);
     positionToolbar(bar);
