@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 v4.9.7（大肥鱼）
+// WhatsApp 翻译助手 v4.9.8（大肥鱼）
+// v4.9.8：更新只点一遍——手动点「检查更新」查到新版直接同一次点击下载安装，
+// 不再先变「更新 vX」等第二下；更新完成清旧新版标记并重置每日计时，
+// 自动检查严格一天一次（更新后当天不再复查）。
 // v4.9.7：悬停漫射光区域缩小——只照指针左右约两个按钮宽（总宽≈210px），
 // 不再整栏发亮；光核仍突出重点。无白边无固定光无彩虹。
 // v4.9.6：焦点漫射光突出重点——收紧光核、四层多段衰减拉开明暗差。
@@ -63,7 +66,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.7';
+  const DFY_VERSION = '4.9.8';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -4154,7 +4157,7 @@
     } else {
       btn.classList.remove('dfy-checking', 'dfy-has-new');
       setUpdateBtnLabel(btn, '检查更新');
-      btn.title = '立即多线路检查新版（绕过缓存）；有新版时这里变成「更新」';
+      btn.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一天一次';
     }
   }
   let dfyCheckPromise = null;
@@ -4166,7 +4169,7 @@
     if (r.error) {
       showToast(bar, '查更新失败：' + r.error + '。请双击 helper/启动语音助手.bat 启动/重启助手后再点检查更新', 9000);
     } else if (r.hasNew) {
-      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），点同一个按钮升级' + oldHelper, 9000);
+      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），正在直接更新，不用再点' + oldHelper, 9000);
     } else {
       showToast(bar, '已是最新版 v' + DFY_OWN_VERSION
         + (r.checkedAt ? '（' + String(r.checkedAt).slice(11, 19) + ' 检查）' : '') + oldHelper, 7000);
@@ -4288,6 +4291,10 @@
       finished = true; clearInterval(ticker);
       if (outcome.ok && outcome.r && outcome.r.updated) {
         const r = outcome.r;
+        // v4.9.8：更新完成立刻清旧新版标记+重置每日计时，防按钮又变回
+        // 「更新 v旧版」逼用户再点一遍/当天复查
+        dfyUpdateInfo = null;
+        try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
         setPct(100, '更新完成');
         const note = r.helper_restarting
           ? '语音助手正在自动重启到新版，稍等几秒；工具栏会自动原地换成新版，不用刷新 WhatsApp'
@@ -4315,7 +4322,11 @@
           try { await chrome.runtime.sendMessage({ type: 'dfy-reload', version: String(r.to) }); } catch (e) { /* 重载中 */ }
         } else location.reload();
         dfyUpdating = false;
+        // 重注入若迟到，旧工具栏按钮恢复成「检查更新」，不停在更新完成/旧新版
+        setTimeout(() => { if (btn.isConnected && !dfyUpdating) paintUpdateBtn(); }, 3000);
       } else if (outcome.ok) {
+        dfyUpdateInfo = null;
+        try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
         setPct(100, '更新完成');
         btn.disabled = false;
         dfyUpdating = false;
@@ -4738,11 +4749,17 @@
     btnUpdate.type = 'button';
     btnUpdate.className = 'dfy-update-btn';
     btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">检查更新</span>';
-    btnUpdate.title = '立即多线路检查新版（绕过缓存）；有新版时这里变成「更新」';
-    btnUpdate.onclick = () => {
+    btnUpdate.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一天一次';
+    btnUpdate.onclick = async () => {
+      // v4.9.8 只点一遍：已知有新版直接装；不知道就先查，查到新版
+      // 在同一次点击里直接装，不再等按钮变成「更新 vX」点第二遍
       if (dfyUpdating || dfyChecking) return;
-      if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) applyUpdateFromToolbar(bar, btnUpdate);
-      else checkForUpdate(true);
+      if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
+        applyUpdateFromToolbar(bar, btnUpdate);
+        return;
+      }
+      const r = await checkForUpdate(true);
+      if (r && r.hasNew && !dfyUpdating) applyUpdateFromToolbar(bar, btnUpdate);
     };
     // 设置（v4.5.2）：通透滑杆收进齿轮按钮的玻璃弹出面板，工具栏更干净
     const settingsWrap = document.createElement('div');
@@ -4927,6 +4944,7 @@
     const just = sessionStorage.getItem('dfyJustUpdated');
     if (just && just === DFY_VERSION) {
       sessionStorage.removeItem('dfyJustUpdated');
+      try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
       setTimeout(() => {
         const bar = document.getElementById('dfy-toolbar');
         if (bar) showToast(bar, '已原地更新到 v' + DFY_VERSION + '，不用刷新 WhatsApp', 7000);
