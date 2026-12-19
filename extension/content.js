@@ -1717,6 +1717,24 @@
       rgba(255,255,255,.55), rgba(255,255,255,.24) 42%, rgba(255,255,255,0) 72%) !important;
   }
 
+  /* v4.9.5 苹果字体：SF Pro / PingFang SC 栈 + 精细字重 */
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,.dfy-translation{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",
+      "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif !important;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+    text-rendering:optimizeLegibility; font-optical-sizing:auto;
+    letter-spacing:0; font-feature-settings:"kern" 1,"liga" 1;
+  }
+  #dfy-toolbar{ font-weight:500; }
+  #dfy-toolbar .dfy-go{ font-weight:600; letter-spacing:.01em; }
+  #dfy-toolbar .dfy-lang-btn,#dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn{ font-weight:500; }
+  #dfy-toolbar .dfy-auto,#dfy-toolbar .dfy-update-btn{ font-weight:400; }
+  #dfy-toolbar .dfy-auto.dfy-on,#dfy-toolbar .dfy-update-btn.dfy-has-new{ font-weight:500; }
+  #dfy-phrases .dfy-phrase-title,#dfy-pi .dfy-pi-title{ font-weight:600; letter-spacing:-.01em; }
+  #dfy-toolbar input,#dfy-toolbar textarea,#dfy-phrases input,#dfy-pi input,#dfy-pi textarea{
+    font-family:inherit !important; font-weight:400;
+  }
+
 `;
   function ensureStyle() {
     if (document.getElementById('dfy-style')) return;
