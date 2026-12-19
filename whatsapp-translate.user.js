@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.8.0
+// @version      4.8.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,9 +9,11 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.8.0（大肥鱼）
-// v4.8.0：彻底移除位移折射与色散——干净高级磨砂玻璃（适度 blur+saturate、中性 tint、
-// 顶部镜面边、柔和阴影、均匀环境光），无扭曲无彩虹纹；面板实色可读。
+// WhatsApp 翻译助手 v4.8.1（大肥鱼）
+// v4.8.1：实时折射保留但零彩虹——单通道位移（无 RGB 分通道）、低强度 scale≈2.4
+// （最大采样偏移≈1.2px）+ 磨砂 blur 柔化 + 低饱和；绿色气泡背景模拟验证无色边。
+// v4.8.0：干净高级磨砂玻璃（适度 blur+saturate、中性 tint、顶部镜面边、柔和阴影、
+// 均匀环境光）；面板实色可读。
 // v4.7.0：高级感精修——统一字阶/30px 控件高/分组发丝分隔线，按钮三级层级（主操作/次级/文本），
 // 齿轮改 SVG 图标对齐，边框与阴影收细收柔，放大镜动效收敛为 subtle，面板圆角/间距统一。
 // v4.6.4：沉浸光去热点——环境光改居中宽幅均匀低亮、不跟随指针，消除检查更新/设置处亮斑；
@@ -55,7 +57,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.8.0';
+  const DFY_VERSION = '4.8.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1175,6 +1177,11 @@
       0 14px 36px rgba(0,0,0,.30),
       0 3px 10px rgba(0,0,0,.18) !important;
   }
+  /* 单通道低强度折射：同一位移图作用于整幅 backdrop，无 RGB 分离=无色散彩虹 */
+  html.dfy-refract #dfy-toolbar{
+    -webkit-backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,17px)) saturate(var(--dfy-sat,107%)) !important;
+    backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,17px)) saturate(var(--dfy-sat,107%)) !important;
+  }
   #dfy-toolbar::before{
     inset:-14px -8px !important; filter:blur(30px) !important; opacity:1 !important;
     animation:none !important;
@@ -1197,20 +1204,49 @@
   #dfy-toolbar[data-dfy-theme="light"]::before{
     background:radial-gradient(68% 140% at 50% 50%, rgba(255,255,255,.20), rgba(255,255,255,0) 72%) !important;
   }
+  /* 面板可读性保证：实色、高对比、零折射（折射只作用于工具栏） */
   #dfy-phrases,#dfy-pi,#dfy-toolbar .dfy-settings-pop,#dfy-toolbar .dfy-lang-menu,#dfy-toast{
-    -webkit-backdrop-filter:blur(20px) saturate(108%) !important;
-    backdrop-filter:blur(20px) saturate(108%) !important;
+    -webkit-backdrop-filter:blur(20px) saturate(100%) !important;
+    backdrop-filter:blur(20px) saturate(100%) !important;
   }
   #dfy-phrases,#dfy-pi{
-    background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,0) 24%), rgba(27,27,31,.97) !important;
-    border:1px solid rgba(255,255,255,.16) !important;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 22px 56px rgba(0,0,0,.50), 0 4px 16px rgba(0,0,0,.30) !important;
+    --dfy-p-text:#ffffff; --dfy-p-sub:#d2d2d8;
+    --dfy-p-item:rgba(255,255,255,.09); --dfy-p-item-hover:rgba(255,255,255,.15);
+    --dfy-p-input:rgba(255,255,255,.11); --dfy-p-line:rgba(255,255,255,.26);
+    --dfy-p-focus:rgba(255,255,255,.75);
+    --dfy-p-inv-bg:#f5f5f7; --dfy-p-inv-text:#141416;
+    background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,0) 24%), rgba(26,26,30,.98) !important;
+    border:1px solid rgba(255,255,255,.20) !important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 22px 56px rgba(0,0,0,.52), 0 4px 16px rgba(0,0,0,.32) !important;
+    color:#ffffff !important; text-shadow:none !important;
   }
   #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"]{
-    background:linear-gradient(180deg, rgba(255,255,255,.60), rgba(255,255,255,0) 24%), rgba(250,250,252,.98) !important;
-    border:1px solid rgba(0,0,0,.12) !important;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.98), 0 22px 56px rgba(31,38,52,.22), 0 4px 16px rgba(31,38,52,.12) !important;
+    --dfy-p-text:#0d0d0f; --dfy-p-sub:#3c3c42;
+    --dfy-p-item:rgba(0,0,0,.055); --dfy-p-item-hover:rgba(0,0,0,.10);
+    --dfy-p-input:rgba(0,0,0,.065); --dfy-p-line:rgba(0,0,0,.22);
+    --dfy-p-focus:rgba(0,0,0,.65);
+    --dfy-p-inv-bg:#1c1c1f; --dfy-p-inv-text:#ffffff;
+    background:linear-gradient(180deg, rgba(255,255,255,.60), rgba(255,255,255,0) 24%), rgba(250,250,252,.99) !important;
+    border:1px solid rgba(0,0,0,.14) !important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.98), 0 22px 56px rgba(31,38,52,.24), 0 4px 16px rgba(31,38,52,.14) !important;
+    color:#0d0d0f !important; text-shadow:none !important;
   }
+  #dfy-phrases input,#dfy-phrases textarea,#dfy-pi input,#dfy-pi textarea,#dfy-pi select{
+    color:var(--dfy-p-text) !important; background:var(--dfy-p-input) !important;
+    border-color:var(--dfy-p-line) !important;
+  }
+  #dfy-phrases input::placeholder,#dfy-phrases textarea::placeholder,
+  #dfy-pi input::placeholder,#dfy-pi textarea::placeholder{ color:var(--dfy-p-sub) !important; opacity:1; }
+  #dfy-toolbar .dfy-settings-pop,#dfy-toolbar .dfy-lang-menu{
+    background:rgba(26,26,30,.98) !important; color:#ffffff !important;
+    border:1px solid rgba(255,255,255,.20) !important; text-shadow:none !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-pop,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-menu{
+    background:rgba(250,250,252,.99) !important; color:#0d0d0f !important;
+    border:1px solid rgba(0,0,0,.14) !important;
+  }
+  #dfy-toast{ background:rgba(26,26,30,.97) !important; color:#ffffff !important; }
 
 `;
   function ensureStyle() {
@@ -3736,17 +3772,112 @@
   }
 
 
-  // v4.8.0：磨砂玻璃纯 CSS（backdrop blur），无 SVG 位移/折射 JS。
+  // v4.8.1 实时折射（零彩虹）：单通道位移图（R/G 编码方向、整幅同一采样偏移，
+  // 无 RGB 分通道=无色散），低强度 scale 2.0~2.8（最大偏移≈1.4px），再经磨砂
+  // blur 柔化——边缘只有干净的背景弯折，不产生彩色边。仅工具栏，面板实色不用。
   let dfyGlassT = 0.55;
-  function refreshGlass() { /* 尺寸变化无需重算：纯 CSS 磨砂 */ }
+  const dfyGlassSizes = {};
+  function dfyRefractionSupported() {
+    try {
+      return !!(window.CSS && CSS.supports &&
+        (CSS.supports('backdrop-filter', 'url(#dfy-glass-bar) blur(2px)') ||
+         CSS.supports('-webkit-backdrop-filter', 'url(#dfy-glass-bar) blur(2px)')));
+    } catch (e) { return false; }
+  }
+  function ensureGlassSvg() {
+    if (!dfyRefractionSupported()) return false;
+    if (document.getElementById('dfy-glass-svg')) return true;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.id = 'dfy-glass-svg';
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;';
+    svg.innerHTML = '<defs><filter id="dfy-glass-bar" x="0%" y="0%" width="100%" height="100%" ' +
+      'color-interpolation-filters="sRGB">' +
+      '<feImage data-dfy-map="dfy-glass-bar" x="0" y="0" width="100%" height="100%" ' +
+      'preserveAspectRatio="none" result="dfyMap"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="dfyMap" data-dfy-disp="dfy-glass-bar" ' +
+      'scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter></defs>';
+    (document.body || document.documentElement).appendChild(svg);
+    document.documentElement.classList.add('dfy-refract');
+    return true;
+  }
+  function dfyGlassMapUrl(w, h, radius, band) {
+    const f = Math.min(1, 760 / Math.max(w, h));
+    const mw = Math.max(2, Math.round(w * f)), mh = Math.max(2, Math.round(h * f));
+    const cv = document.createElement('canvas');
+    cv.width = mw; cv.height = mh;
+    const ctx = cv.getContext('2d');
+    const img = ctx.createImageData(mw, mh);
+    const sdf = new Float32Array(mw * mh);
+    for (let y = 0; y < mh; y++) {
+      const py = (y + 0.5) / f;
+      const qy = Math.abs(py - h / 2) - (h / 2 - radius);
+      for (let x = 0; x < mw; x++) {
+        const px = (x + 0.5) / f;
+        const qx = Math.abs(px - w / 2) - (w / 2 - radius);
+        const ax = Math.max(qx, 0), ay = Math.max(qy, 0);
+        sdf[y * mw + x] = Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - radius;
+      }
+    }
+    for (let y = 0; y < mh; y++) {
+      for (let x = 0; x < mw; x++) {
+        const i = y * mw + x;
+        const u = Math.max(0, Math.min(1, 1 - (-sdf[i]) / band));
+        const prof = Math.pow(u * u * (3 - 2 * u), 1.3);
+        const gx = sdf[y * mw + Math.min(mw - 1, x + 1)] - sdf[y * mw + Math.max(0, x - 1)];
+        const gy = sdf[Math.min(mh - 1, y + 1) * mw + x] - sdf[Math.max(0, y - 1) * mw + x];
+        const gl = Math.hypot(gx, gy) || 1;
+        const o = i * 4;
+        img.data[o] = Math.round(128 + (gx / gl) * prof * 127);
+        img.data[o + 1] = Math.round(128 + (gy / gl) * prof * 127);
+        img.data[o + 2] = 128;
+        img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return cv.toDataURL('image/png');
+  }
+  function dfyApplyGlassScale() {
+    const n = document.querySelector('[data-dfy-disp="dfy-glass-bar"]');
+    if (n) n.setAttribute('scale', (2.0 + 0.8 * dfyGlassT).toFixed(2)); // 低强度，杜绝彩边
+  }
+  let dfyGlassRaf = 0;
+  function refreshGlass() {
+    if (dfyGlassRaf) return;
+    dfyGlassRaf = requestAnimationFrame(() => {
+      dfyGlassRaf = 0;
+      try {
+        const el = document.getElementById('dfy-toolbar');
+        if (!el || !ensureGlassSvg()) return;
+        const r = el.getBoundingClientRect();
+        const w = Math.round(r.width), h = Math.round(r.height);
+        if (w < 8 || h < 8) return;
+        const key = w + 'x' + h;
+        if (dfyGlassSizes.bar !== key) {
+          dfyGlassSizes.bar = key;
+          const map = document.querySelector('[data-dfy-map="dfy-glass-bar"]');
+          if (map) {
+            const url = dfyGlassMapUrl(w, h, Math.min(999, h / 2, w / 2), 18);
+            map.setAttribute('href', url);
+            map.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', url);
+          }
+        }
+        dfyApplyGlassScale();
+        if (!el.dataset.dfyGlassObs && window.ResizeObserver) {
+          el.dataset.dfyGlassObs = '1';
+          new ResizeObserver(() => refreshGlass()).observe(el);
+        }
+      } catch (e) { /* 折射失败回退纯磨砂，不影响功能 */ }
+    });
+  }
 
   // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
-    const alpha = 0.82 - 0.34 * t;          // .82 -> .48（磨砂 tint，面板实色不受影响）
-    const blur = (24 - 8 * t).toFixed(1);   // 24px -> 16px（真磨砂，越透略清但不露底纹）
-    const sat = Math.round(108 + 10 * t);   // 108% -> 118%（适度饱和，无色散）
+    const alpha = 0.80 - 0.28 * t;          // .80 -> .52（磨砂 tint，面板实色不受影响）
+    const blur = (20 - 6 * t).toFixed(1);   // 20px -> 14px（磨砂柔化折射边，无彩边）
+    const sat = Math.round(104 + 6 * t);    // 104% -> 110%（低饱和，不放大背景颜色）
     const bright = (1.0 + 0.03 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
@@ -3755,6 +3886,7 @@
     root.setProperty('--dfy-sat', sat + '%');
     root.setProperty('--dfy-bright', bright);
     root.setProperty('--dfy-glass-t', t.toFixed(3));
+    dfyApplyGlassScale();
   }
   function glassTransparency() {
     try {
