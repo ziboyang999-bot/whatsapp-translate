@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v4.2.0（大肥鱼）
+// WhatsApp 翻译助手 v4.3.0（大肥鱼）
+// v4.3.0：玻璃材质重做——通透滑杆大幅增强（alpha .95→.15/blur 4→48px/饱和联动，效果立竿见影）；去塑料感：多层折射高光+边缘光+内阴影+细噪点+环境光，选中态改半透玻璃非纯白塑料 pill。
 // v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
 // v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
 // v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
@@ -44,8 +45,8 @@
   /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
   @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
   #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress{
-    -webkit-backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
-    backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
+    -webkit-backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
+    backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
   }
   /* ---------- 工具栏 ---------- */
   #dfy-toolbar{
@@ -53,20 +54,30 @@
     --dfy-seg-bg:rgba(255,255,255,.08);
     --dfy-hover:rgba(255,255,255,.10);
     --dfy-line:rgba(255,255,255,.14);
-    --dfy-inv-bg:#f5f5f7; --dfy-inv-text:#1d1d1f;
+    --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.78) 52%, rgba(205,213,228,.72)); --dfy-inv-text:#17181c;
     position:fixed; z-index:9999; display:flex; gap:4px; align-items:center;
     box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(96vw,720px);
     padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
     background:
-      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,var(--dfy-alpha,.62));
-    border:1px solid var(--dfy-line);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.16 + var(--dfy-glass-t,.55)*.20)), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 170% at 88% 130%, rgba(185,202,242,calc(.05 + var(--dfy-glass-t,.55)*.13)), rgba(185,202,242,0) 58%),
+      linear-gradient(180deg, rgba(255,255,255,calc(.07 + var(--dfy-glass-t,.55)*.10)), rgba(255,255,255,.015) 42%, rgba(0,0,0,.10) 100%),
+      rgba(24,24,27,var(--dfy-alpha,.55));
+    background-blend-mode:overlay,normal,normal,normal,normal;
+    border:1px solid rgba(255,255,255,calc(.10 + var(--dfy-glass-t,.55)*.22));
     border-radius:999px;
+    text-shadow:0 1px 8px rgba(0,0,0,.45);
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.28),
-      inset 0 -1px 0 rgba(190,205,255,.10),
-      0 8px 28px rgba(0,0,0,.28),
-      0 0 42px rgba(175,195,235,.16);
+      inset 0 1px 0 rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.38)),
+      inset 0 -1px 0 rgba(0,0,0,.35),
+      inset 1px 0 0 rgba(255,255,255,.10),
+      inset -1px 0 0 rgba(190,205,255,.12),
+      inset 0 -10px 18px rgba(0,0,0,.22),
+      inset 0 8px 16px rgba(255,255,255,.05),
+      0 10px 34px rgba(0,0,0,.34),
+      0 2px 8px rgba(0,0,0,.22),
+      0 0 48px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
     font-family:inherit; animation:dfyGlassIn .25s ease-out;
   }
   #dfy-toolbar::before{
@@ -82,20 +93,31 @@
     --dfy-seg-bg:rgba(0,0,0,.06);
     --dfy-hover:rgba(0,0,0,.06);
     --dfy-line:rgba(0,0,0,.09);
-    --dfy-inv-bg:#1d1d1f; --dfy-inv-text:#f5f5f7;
+    --dfy-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-inv-text:#f5f5f7;
     background:
-      linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0) 55%),
-      rgba(250,250,252,var(--dfy-alpha-l,.68));
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45)), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 170% at 88% 130%, rgba(175,196,240,calc(.06 + var(--dfy-glass-t,.55)*.16)), rgba(175,196,240,0) 58%),
+      linear-gradient(180deg, rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.30)), rgba(255,255,255,.04) 42%, rgba(90,105,140,.10) 100%),
+      rgba(248,248,250,var(--dfy-alpha-l,.58));
+    background-blend-mode:soft-light,normal,normal,normal,normal;
+    border-color:rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45));
+    text-shadow:0 1px 6px rgba(255,255,255,.55);
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.9),
-      inset 0 -1px 0 rgba(120,140,190,.10),
-      0 8px 28px rgba(0,0,0,.12),
-      0 0 42px rgba(160,180,225,.22);
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 -1px 0 rgba(90,105,140,.18),
+      inset 1px 0 0 rgba(255,255,255,.55),
+      inset -1px 0 0 rgba(160,180,225,.25),
+      inset 0 -10px 18px rgba(90,105,140,.12),
+      0 10px 34px rgba(30,40,70,.16),
+      0 2px 8px rgba(30,40,70,.10),
+      0 0 48px rgba(160,180,225,calc(.08 + var(--dfy-glass-t,.55)*.20));
   }
   #dfy-toolbar button{ -webkit-tap-highlight-color:transparent; }
   #dfy-toolbar .dfy-seg{
     display:inline-flex; flex:none; padding:3px; gap:2px; border-radius:999px;
-    background:var(--dfy-seg-bg);
+    background:linear-gradient(180deg, rgba(0,0,0,.16), rgba(255,255,255,.05));
+    box-shadow:inset 0 1px 4px rgba(0,0,0,.28), inset 0 -1px 0 rgba(255,255,255,.14);
   }
   #dfy-toolbar .dfy-seg button{
     appearance:none; border:none; background:transparent; color:var(--dfy-sub);
@@ -107,7 +129,7 @@
   #dfy-toolbar .dfy-seg button:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-seg button.dfy-active{
     background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
-    box-shadow:0 2px 12px rgba(190,205,240,.35), inset 0 1px 0 rgba(255,255,255,.5);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), inset 1px 0 0 rgba(255,255,255,.5), 0 3px 14px rgba(0,0,0,.28), 0 0 18px rgba(190,205,240,.28); text-shadow:none;
   }
   #dfy-toolbar .dfy-go{
     appearance:none; flex:none; display:inline-flex; align-items:center; gap:6px;
@@ -216,8 +238,8 @@
   }
   #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]{
-    -webkit-appearance:none; appearance:none; width:58px; height:4px; border-radius:999px;
-    background:linear-gradient(90deg, var(--dfy-text), rgba(127,127,127,.25));
+    -webkit-appearance:none; appearance:none; width:76px; height:5px; border-radius:999px;
+    background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
     outline:none; cursor:pointer; margin:0;
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
@@ -240,7 +262,7 @@
     padding:8px 15px; border-radius:999px; font-size:12px; line-height:1.4; color:#f5f5f7;
     background:
       linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .12));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.88 + .06));
     border:1px solid rgba(255,255,255,.14);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 8px 28px rgba(0,0,0,.28),
       0 0 36px rgba(175,195,235,.16);
@@ -253,10 +275,13 @@
   .dfy-translation{
     margin-top:6px; padding:8px 11px 9px;
     background:
-      linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 60%),
-      rgba(127,127,127,.13);
-    border:1px solid rgba(127,127,127,.22);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 0 18px rgba(175,195,235,.08);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(110% 160% at 8% -30%, rgba(255,255,255,.16), rgba(255,255,255,0) 55%),
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(0,0,0,.08)),
+      rgba(127,127,127,.12);
+    background-blend-mode:overlay,normal,normal,normal;
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -8px 14px rgba(0,0,0,.14), inset 1px 0 0 rgba(255,255,255,.08), 0 4px 16px rgba(0,0,0,.12);
     border-radius:12px; font-size:13px; line-height:1.5; color:inherit;
     white-space:pre-wrap; overflow-anchor:none;
     animation:dfyFadeIn .22s ease-out;
@@ -306,7 +331,7 @@
     background:
       linear-gradient(160deg, rgba(190,205,245,.14), rgba(255,255,255,0) 45%),
       linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .08));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.90 + .05));
     border:1px solid rgba(255,255,255,.16);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.30), 0 16px 44px rgba(0,0,0,.32),
       0 0 54px rgba(175,195,235,.20);
@@ -317,7 +342,7 @@
     --dfy-u-track:rgba(0,0,0,.09); --dfy-u-fill:#1d1d1f;
     background:
       linear-gradient(160deg, rgba(180,198,240,.20), rgba(255,255,255,0) 45%),
-      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .10));
+      rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.90 + .06));
     border-color:rgba(0,0,0,.09);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 16px 44px rgba(0,0,0,.14),
       0 0 54px rgba(160,180,225,.26);
@@ -355,19 +380,23 @@
     --dfy-p-input:rgba(255,255,255,.07);
     --dfy-p-line:rgba(255,255,255,.12); --dfy-p-border:var(--dfy-p-line);
     --dfy-p-focus:rgba(255,255,255,.42);
-    --dfy-p-inv-bg:#f5f5f7; --dfy-p-inv-text:#1d1d1f;
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.80) 52%, rgba(205,213,228,.74)); --dfy-p-inv-text:#17181c;
     position:fixed; z-index:9998; display:none; flex-direction:column; box-sizing:border-box;
     background:
-      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,.13), rgba(185,202,242,0) 60%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,calc(.06 + var(--dfy-glass-t,.55)*.14)), rgba(185,202,242,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,216,182,.08), rgba(242,216,182,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 32%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .06));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.92 + .04));
     border:1px solid var(--dfy-p-line); border-radius:20px;
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.30),
-      inset 0 -1px 0 rgba(190,205,255,.08),
-      0 16px 48px rgba(0,0,0,.32),
-      0 0 64px rgba(175,195,235,.17);
+      inset 0 1px 0 rgba(255,255,255,calc(.20 + var(--dfy-glass-t,.55)*.35)),
+      inset 0 -1px 0 rgba(0,0,0,.35),
+      inset 1px 0 0 rgba(255,255,255,.09),
+      inset -1px 0 0 rgba(190,205,255,.11),
+      inset 0 -18px 32px rgba(0,0,0,.20),
+      0 18px 52px rgba(0,0,0,.36),
+      0 0 64px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
     color:var(--dfy-p-text); font-size:13px; font-family:inherit;
     animation:dfyGlassIn .25s ease-out; overflow:hidden;
   }
@@ -378,12 +407,13 @@
     --dfy-p-input:rgba(0,0,0,.045);
     --dfy-p-line:rgba(0,0,0,.09);
     --dfy-p-focus:rgba(0,0,0,.38);
-    --dfy-p-inv-bg:#1d1d1f; --dfy-p-inv-text:#f5f5f7;
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-p-inv-text:#f5f5f7;
     background:
-      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,.20), rgba(175,196,240,0) 60%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,calc(.08 + var(--dfy-glass-t,.55)*.18)), rgba(175,196,240,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,214,178,.14), rgba(242,214,178,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,0) 32%),
-      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .06));
+      rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.92 + .04));
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.95),
       0 16px 48px rgba(0,0,0,.14),
@@ -2835,7 +2865,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.2.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.0'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -3037,19 +3067,24 @@
   // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
-    const alpha = 0.92 - 0.54 * t;          // .92 -> .38
-    const blur = Math.round(8 + 24 * t);    // 8px -> 32px
+    const alpha = 0.95 - 0.80 * t;          // .95 -> .15（拉满几乎全透，只剩折射光）
+    const blur = Math.round(4 + 44 * t);    // 4px -> 48px
+    const sat = Math.round(100 + 115 * t);  // 100% -> 215%（越透色彩越鲜活）
+    const bright = (0.98 + 0.14 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
-    root.setProperty('--dfy-alpha-l', Math.min(0.98, alpha + 0.06).toFixed(3));
+    root.setProperty('--dfy-alpha-l', Math.max(0.15, Math.min(0.96, alpha + 0.03)).toFixed(3));
     root.setProperty('--dfy-blur', blur + 'px');
+    root.setProperty('--dfy-sat', sat + '%');
+    root.setProperty('--dfy-bright', bright);
+    root.setProperty('--dfy-glass-t', t.toFixed(3));
   }
   function glassTransparency() {
     try {
       const v = localStorage.getItem('dfyGlassTransparency');
       if (v !== null && v !== '') return Math.max(0, Math.min(100, Number(v) || 0));
     } catch (e) {}
-    return 45;
+    return 55;
   }
 
   function ensureToolbar() {
@@ -3060,7 +3095,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.2.0';
+    bar.dataset.dfyV = '4.3.0';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';
@@ -3149,11 +3184,15 @@
     glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
     glassRange.value = String(glassTransparency());
     glassRange.setAttribute('aria-label', '玻璃通透感');
+    const glassPct = document.createElement('span');
+    glassPct.textContent = glassRange.value + '%';
+    glassPct.style.cssText = 'min-width:30px;font-variant-numeric:tabular-nums;';
     glassRange.addEventListener('input', () => {
+      glassPct.textContent = glassRange.value + '%';
       applyGlassTransparency(glassRange.value);
       try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
     });
-    glassCtl.append(glassLabel, glassRange);
+    glassCtl.append(glassLabel, glassRange, glassPct);
     const btnMin = document.createElement('button');
     btnMin.type = 'button';
     btnMin.className = 'dfy-min';
