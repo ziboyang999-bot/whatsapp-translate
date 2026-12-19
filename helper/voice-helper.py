@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "4.3.1"
+VERSION = "4.3.2"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -460,6 +460,7 @@ def _stage_update(man, manifest_url, td):
 def apply_update():
     """下载最新版（逐文件或 zip），备份后覆盖 extension/helper。失败抛 UpdateError。
     全程写 _update_progress，扩展轮询 /update/status 显示进度。"""
+    _set_progress("checking", 1, "正在准备更新…", done=0, total=0, current="", error="")
     try:
         return _apply_update_inner()
     except Exception as e:
@@ -656,6 +657,7 @@ class H(BaseHTTPRequestHandler):
                                or origin == "https://web.whatsapp.com"):
                 self._json(403, {"ok": False, "error": "来源不允许"}); return
             self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+            _set_progress("checking", 1, "收到更新请求，正在准备…", done=0, total=0, current="", error="")
             try:
                 self._json(200, apply_update())
             except UpdateError as e:

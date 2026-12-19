@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.3.1
+// @version      4.3.2
 // @description  外文实时译中文（含自己发的）；输入中文一键译俄文/英文（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,8 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.3.1（大肥鱼）
+// WhatsApp 翻译助手 v4.3.2（大肥鱼）
+// v4.3.2：点更新立即同步弹出进度卡（去掉原生确认框、卡片内联强样式防透明/被盖、本地进度兜底、看门狗保活），旧助手也显示阶段/百分比/已等秒数。
 // v4.3.1：检查更新必有反馈——手动点立即 toast，自动检查进行中也不再被静默吞掉；先查助手健康/版本，助手没开或旧版明确提示重启；助手更新后自动重启自己。
 // v4.3.0：玻璃材质重做——通透滑杆大幅增强（alpha .95→.15/blur 4→48px/饱和联动，效果立竿见影）；去塑料感：多层折射高光+边缘光+内阴影+细噪点+环境光，选中态改半透玻璃非纯白塑料 pill。
 // v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
@@ -2883,7 +2884,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.1'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.2'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2971,7 +2972,9 @@
     }
     return r;
   }
-  // 更新进度卡（v4.0.1 起）：轮询助手 /update/status，显示阶段/文件数/百分比/倒计时
+  // 更新进度卡（v4.3.2 重做）：点击同步弹出，绝不先 confirm/await。
+  // 卡片关键样式全部内联且不透明，不受玻璃通透滑杆/页面样式影响；看门狗保证不被页面清掉。
+  let dfyUpdating = false;
   function showUpdateProgress(bar, latest) {
     let card = document.getElementById('dfy-update-progress');
     if (!card) {
@@ -2979,120 +2982,166 @@
       card.id = 'dfy-update-progress';
       card.innerHTML = '<div class="dfy-upd-head"><span class="dfy-upd-title"></span>'
         + '<span class="dfy-upd-pct">0%</span></div>'
-        + '<div class="dfy-upd-msg">检查更新中…</div>'
-        + '<div class="dfy-upd-sub"></div>'
+        + '<div class="dfy-upd-msg">正在准备更新…</div>'
+        + '<div class="dfy-upd-sub">已等 0 秒</div>'
         + '<div class="dfy-upd-track"><div class="dfy-upd-fill"></div></div>'
         + '<button type="button" class="dfy-upd-close">知道了</button>';
       card.querySelector('.dfy-upd-close').onclick = () => card.remove();
-      document.body.appendChild(card);
     }
+    const light = bar && bar.dataset.dfyTheme === 'light';
     card.className = '';
-    card.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
-    card.querySelector('.dfy-upd-title').textContent = '更新到 v' + latest;
-    const r = bar.getBoundingClientRect();
-    card.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 368))) + 'px';
-    card.style.bottom = Math.round(window.innerHeight - r.top + 10) + 'px';
+    card.dataset.dfyTheme = light ? 'light' : 'dark';
+    // 内联强样式：进度卡必须看得见（旧版靠 CSS 变量+玻璃透明度，拉透后几乎隐形）
+    card.style.cssText = 'position:fixed!important;z-index:2147483647!important;display:block!important;'
+      + 'visibility:visible!important;opacity:1!important;pointer-events:auto!important;'
+      + 'box-sizing:border-box;width:min(92vw,380px);padding:16px 18px 15px;border-radius:18px;'
+      + 'font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;'
+      + (light
+        ? 'background:rgba(250,250,252,.98)!important;color:#1d1d1f!important;border:1px solid rgba(0,0,0,.14);box-shadow:0 18px 50px rgba(0,0,0,.28);'
+        : 'background:rgba(28,28,30,.98)!important;color:#f5f5f7!important;border:1px solid rgba(255,255,255,.22);box-shadow:0 18px 50px rgba(0,0,0,.55);');
+    const place = () => {
+      const r = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
+      const w = Math.min(window.innerWidth * .92, 380);
+      const left = r && r.width ? Math.max(8, Math.min(r.left, window.innerWidth - w - 8))
+        : Math.max(8, (window.innerWidth - w) / 2);
+      card.style.left = Math.round(left) + 'px';
+      card.style.right = 'auto'; card.style.top = 'auto';
+      card.style.bottom = Math.round(r && r.top ? Math.max(12, window.innerHeight - r.top + 12) : 96) + 'px';
+    };
+    place();
+    if (!card.isConnected) document.body.appendChild(card);
+    card.querySelector('.dfy-upd-title').textContent = '正在更新到 v' + latest;
+    card.querySelector('.dfy-upd-title').style.cssText = 'font-size:15px;font-weight:700;';
+    const pctEl = card.querySelector('.dfy-upd-pct');
+    pctEl.style.cssText = 'margin-left:auto;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;';
+    card.querySelector('.dfy-upd-head').style.cssText = 'display:flex;align-items:center;gap:8px;';
+    card.querySelector('.dfy-upd-msg').style.cssText = 'margin-top:6px;font-size:14px;font-weight:600;word-break:break-all;';
+    card.querySelector('.dfy-upd-sub').style.cssText = 'margin-top:3px;font-size:12px;opacity:.75;word-break:break-all;';
+    const track = card.querySelector('.dfy-upd-track');
+    track.style.cssText = 'margin-top:12px;height:8px;border-radius:999px;overflow:hidden;background:'
+      + (light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.18)') + ';';
+    const fill = card.querySelector('.dfy-upd-fill');
+    fill.style.cssText = 'height:100%;width:0%;border-radius:999px;background:#f5a623;transition:width .35s ease;';
+    const closeBtn = card.querySelector('.dfy-upd-close');
+    closeBtn.style.cssText = 'display:none;margin-top:12px;padding:7px 18px;border-radius:999px;cursor:pointer;'
+      + 'border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;font:inherit;';
+    let lastPct = 0;
     return {
       card,
-      set(percent, msg, sub, indeterminate) {
-        const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
-        card.classList.toggle('dfy-indeterminate', !!indeterminate);
-        card.querySelector('.dfy-upd-fill').style.width = pct + '%';
-        card.querySelector('.dfy-upd-pct').textContent = indeterminate ? '…' : pct + '%';
+      ensure() { if (!card.isConnected) document.body.appendChild(card); place(); },
+      set(percent, msg, sub) {
+        // 百分比只进不退，避免轮询/兜底互相打架看起来卡住倒退
+        const pct = Math.max(lastPct, Math.max(0, Math.min(100, Math.round(percent || 0))));
+        lastPct = pct;
+        fill.style.width = pct + '%';
+        pctEl.textContent = pct + '%';
         if (msg) card.querySelector('.dfy-upd-msg').textContent = msg;
         card.querySelector('.dfy-upd-sub').textContent = sub || '';
         return pct;
       },
       error(msg, sub) {
-        card.classList.remove('dfy-indeterminate');
         card.classList.add('dfy-error');
         card.querySelector('.dfy-upd-title').textContent = '更新失败';
-        card.querySelector('.dfy-upd-pct').textContent = '✕';
+        pctEl.textContent = '✕'; pctEl.style.color = '#ff6b6b';
+        fill.style.background = '#d64545';
         card.querySelector('.dfy-upd-msg').textContent = msg;
         card.querySelector('.dfy-upd-sub').textContent = sub || '旧版没动，可以照常使用；也可以双击 helper/更新扩展.bat 再试。';
+        closeBtn.style.display = 'inline-block';
+        this.ensure();
       },
       remove() { card.remove(); },
     };
   }
   async function applyUpdateFromToolbar(bar, btn) {
-    const latest = dfyUpdateInfo && dfyUpdateInfo.latest;
-    if (!confirm('更新到 v' + latest + '？\n助手会自动下载并覆盖旧文件（旧版会先备份），不用您手动解压。')) return;
+    if (dfyUpdating) return;
+    dfyUpdating = true;
+    const latest = (dfyUpdateInfo && dfyUpdateInfo.latest) || '新版';
+    // 第一件事：同步弹进度卡（不 confirm、不 await），点下去立刻看得见
+    let ui;
+    try { ui = showUpdateProgress(bar, latest); }
+    catch (e) { dfyUpdating = false; try { showToast(bar, '更新进度卡打开失败：' + classifyHelperError(e), 9000); } catch (_) {} return; }
     btn.disabled = true; btn.textContent = '更新中 0%';
-    const ui = showUpdateProgress(bar, latest);
-    ui.set(3, '检查更新中…', '正在连接语音助手');
+    ui.set(1, '正在连接语音助手…', '已等 0 秒');
     const t0 = Date.now();
-    let settled = false;
-    let sawStatus = false;
-    const applyPromise = helperRequest('update-apply')
-      .then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
-    // 轮询进度（旧助手没有 /update/status 时退化为不确定进度+已等秒数，不假装百分比）
-    while (!settled) {
-      const raced = await Promise.race([
-        applyPromise.then((v) => ({ done: true, v })),
-        new Promise((res) => setTimeout(() => res({ done: false }), 450)),
-      ]);
-      if (raced.done) { settled = true; var outcome = raced.v; break; }
+    let helperPct = 0, helperMsg = '', helperSub = '', finished = false;
+    // 本地兜底进度：旧助手没 /update/status、或线路慢，也每秒动起来（封顶 90%，完成才 100%）
+    const tick = () => {
+      if (finished) return;
       const waited = Math.round((Date.now() - t0) / 1000);
-      try {
-        const st = await helperRequest('update-status');
-        const pr = (st && st.progress) || null;
-        if (pr && pr.phase && pr.phase !== 'idle') {
-          sawStatus = true;
-          const files = pr.total ? ('文件 ' + (pr.done || 0) + '/' + pr.total) : '';
-          const pct = ui.set(pr.percent, pr.message || '更新中…',
-            [files, pr.current || '', '已等 ' + waited + ' 秒'].filter(Boolean).join(' · '));
-          btn.textContent = '更新中 ' + pct + '%';
-          if (pr.phase === 'error') { /* 等 applyPromise 把错误带回来统一处理 */ }
-        } else if (!sawStatus) {
-          ui.set(0, '下载更新中…', '已等 ' + waited + ' 秒', true);
-          btn.textContent = '更新中… ' + waited + 's';
-        }
-      } catch (e) {
-        if (!sawStatus) {
-          ui.set(0, '下载更新中…', '已等 ' + waited + ' 秒（旧助手不支持进度明细，更新完自动显示结果）', true);
-          btn.textContent = '更新中… ' + waited + 's';
-        }
+      const local = Math.min(90, 3 + waited * 3);
+      const pct = ui.set(Math.max(helperPct, local),
+        helperMsg || (waited < 3 ? '正在连接语音助手…' : '正在下载更新文件…'),
+        (helperSub ? helperSub + ' · ' : '') + '已等 ' + waited + ' 秒');
+      btn.textContent = '更新中 ' + pct + '%';
+      ui.ensure();
+    };
+    const ticker = setInterval(tick, 500);
+    tick();
+    try {
+      const applyPromise = helperRequest('update-apply')
+        .then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
+      let outcome = null;
+      while (!outcome) {
+        const raced = await Promise.race([
+          applyPromise.then((v) => ({ done: true, v })),
+          new Promise((res) => setTimeout(() => res({ done: false }), 450)),
+        ]);
+        if (raced.done) { outcome = raced.v; break; }
+        try {
+          const st = await helperRequest('update-status');
+          const pr = (st && st.progress) || null;
+          if (pr && pr.phase && pr.phase !== 'idle') {
+            helperPct = Math.max(helperPct, pr.percent || 0);
+            helperMsg = pr.message || helperMsg;
+            helperSub = [pr.total ? ('文件 ' + (pr.done || 0) + '/' + pr.total) : '', pr.current || '']
+              .filter(Boolean).join(' · ');
+          }
+        } catch (e) { /* 旧助手无进度接口：本地兜底继续走 */ }
+        tick();
       }
-    }
-    if (outcome.ok && outcome.r && outcome.r.updated) {
-      const r = outcome.r;
-      btn.textContent = '更新完成 100%';
-      const note = r.helper_restarting
-        ? '语音助手正在自动重启到新版，稍等几秒；扩展重载后请刷新一下 WhatsApp 页面'
-        : r.helper_updated
-        ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
-        : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
-      if (r.helper_updated) {
-        // 等新助手起来（版本对上）再重载扩展，最多等20秒，超时也不卡死
-        for (let i = 0; i < 20; i++) {
-          ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note);
-          try {
-            const h = await helperRequest('health');
-            if (h && String(h.version) === String(r.to)) break;
-          } catch (e) { /* 重启中 */ }
+      finished = true; clearInterval(ticker);
+      if (outcome.ok && outcome.r && outcome.r.updated) {
+        const r = outcome.r;
+        btn.textContent = '更新完成 100%';
+        const note = r.helper_restarting
+          ? '语音助手正在自动重启到新版，稍等几秒；扩展重载后请刷新一下 WhatsApp 页面'
+          : r.helper_updated
+          ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
+          : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
+        if (r.helper_updated) {
+          for (let i = 0; i < 20; i++) {
+            ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note); ui.ensure();
+            try {
+              const h = await helperRequest('health');
+              if (h && String(h.version) === String(r.to)) break;
+            } catch (e) { /* 重启中 */ }
+            await new Promise((res) => setTimeout(res, 1000));
+          }
+        }
+        for (let n = 3; n >= 1; n--) {
+          ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note); ui.ensure();
           await new Promise((res) => setTimeout(res, 1000));
         }
-      }
-      for (let n = 3; n >= 1; n--) {
-        ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note);
-        await new Promise((res) => setTimeout(res, 1000));
-      }
-      ui.remove();
-      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-        try { await chrome.runtime.sendMessage({ type: 'dfy-reload' }); } catch (e) { /* 重载中 */ }
+        ui.remove();
+        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+          try { await chrome.runtime.sendMessage({ type: 'dfy-reload' }); } catch (e) { /* 重载中 */ }
+        } else location.reload();
+      } else if (outcome.ok) {
+        ui.set(100, (outcome.r && outcome.r.message) || '已经是最新版', '');
+        btn.disabled = false; paintUpdateBtn();
+        setTimeout(() => ui.remove(), 3000);
       } else {
-        location.reload();
+        btn.disabled = false; paintUpdateBtn();
+        ui.error(classifyHelperError(outcome.e));
       }
-    } else if (outcome.ok) {
-      ui.set(100, (outcome.r && outcome.r.message) || '已经是最新版', '');
+    } catch (e) {
+      finished = true; clearInterval(ticker);
       btn.disabled = false; paintUpdateBtn();
-      setTimeout(() => ui.remove(), 2500);
-    } else {
-      btn.disabled = false; paintUpdateBtn();
-      ui.error(classifyHelperError(outcome.e));
+      ui.error(classifyHelperError(e));
+    } finally {
+      dfyUpdating = false;
     }
   }
-
 
   // 苹果玻璃放大镜：指针越靠近按钮中心，按钮鼓得越大（透镜感），邻居轻微跟随；
   // 镜面高光位置经 CSS 变量跟随指针。纯 transform，不引起布局跳动。
@@ -3160,7 +3209,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.3.1';
+    bar.dataset.dfyV = '4.3.2';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';
