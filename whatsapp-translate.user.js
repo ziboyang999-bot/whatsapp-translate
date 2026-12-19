@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.0.2
+// @version      5.0.3
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,9 @@
 
 
 
-// WhatsApp 翻译助手 v5.0.2（大肥鱼）
+// WhatsApp 翻译助手 v5.0.3（大肥鱼）
+// v5.0.3：PI 底部改两行固定布局，生成语言选择紧挨「生成 PI PDF」且始终可见，
+// 不再被同排按钮挤到换行/面板外。
 // v5.0.2：自动查更新一周一次（手动随时可查）；按钮永不自动显示「更新 vX」，
 // 孤儿旧脚本重绘更新提示会被守卫立刻改回「检查更新」，更新提示循环绝迹。
 // v5.0.1：根治更新提示循环——扩展重载后旧 content 成孤儿脚本，其定时扫描会
@@ -88,7 +90,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.2';
+  const DFY_VERSION = '5.0.3';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -711,9 +713,16 @@
   }
   #dfy-pi .dfy-pi-totals b{ color:var(--dfy-p-text); font-variant-numeric:tabular-nums; }
   #dfy-pi .dfy-pi-actions{
-    display:flex; gap:7px; flex-wrap:wrap; padding:11px 14px 13px; flex:none;
+    display:grid; gap:7px; padding:11px 14px 13px; flex:none;
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"primary lang lang" "print summary save";
     border-top:1px solid var(--dfy-p-line);
   }
+  #dfy-pi .dfy-pi-primary{ grid-area:primary; }
+  #dfy-pi .dfy-pi-lang-quick{ grid-area:lang; }
+  #dfy-pi .dfy-pi-print{ grid-area:print; }
+  #dfy-pi .dfy-pi-summary-btn{ grid-area:summary; }
+  #dfy-pi .dfy-pi-save-draft{ grid-area:save; }
   #dfy-pi .dfy-pi-actions button{
     appearance:none; padding:8px 14px; border-radius:999px;
     font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
@@ -729,11 +738,14 @@
   }
   #dfy-pi .dfy-pi-ghost:hover{ background:var(--dfy-p-item-hover); }
   #dfy-pi .dfy-pi-lang-quick{
-    display:inline-flex; flex-direction:row; align-items:center; gap:6px;
-    font-size:12px; font-weight:600; color:var(--dfy-p-sub); white-space:nowrap;
+    display:flex; flex-direction:row; align-items:center; gap:7px; min-width:0;
+    padding:3px 4px 3px 12px; border:1px solid var(--dfy-p-line); border-radius:999px;
+    background:var(--dfy-p-input);
+    font-size:12px; font-weight:600; color:var(--dfy-p-text); white-space:nowrap;
   }
   #dfy-pi .dfy-pi-lang-quick select{
-    width:auto; padding:7px 26px 7px 11px; border-radius:999px;
+    flex:1; width:auto; min-width:0; padding:5px 24px 5px 10px; border-radius:999px;
+    border:none; background:transparent;
     font-size:12px; font-weight:600; cursor:pointer;
   }
   #dfy-pi .dfy-pi-history{ display:none; overflow-y:auto; padding:2px 14px 13px; }
@@ -756,7 +768,8 @@
     transition:background .18s ease, color .18s ease;
   }
   #dfy-pi .dfy-pi-hitem button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
-  @media (max-width:560px){ #dfy-pi .dfy-pi-grid{ grid-template-columns:1fr; }
+  @media (max-width:560px){ #dfy-pi .dfy-pi-actions{ grid-template-columns:auto minmax(0,1fr); grid-template-areas:"primary lang" "print summary" "save save"; }
+    #dfy-pi .dfy-pi-grid{ grid-template-columns:1fr; }
     #dfy-pi .dfy-pi-item{ grid-template-columns:1fr 1fr 26px; } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     #dfy-toolbar{ background:rgba(28,28,30,.94); }
@@ -4133,7 +4146,7 @@
         } catch (e) { showToast(bar, 'PDF 生成失败，试试「打印/另存」'); }
       }),
       piLangQuick(),
-      mkAct('打印/另存 PDF', 'dfy-pi-ghost', async () => {
+      mkAct('打印/另存 PDF', 'dfy-pi-ghost dfy-pi-print', async () => {
         const d = collectPi();
         if (!validatePi(bar, d)) return;
         const w = window.open('', '_blank');
@@ -4156,7 +4169,7 @@
           el.focus();
         } else showToast(bar, '没写进输入框，请重试');
       }),
-      mkAct('保存草稿', 'dfy-pi-ghost', async () => { await savePi(bar, collectPi(), false); }),
+      mkAct('保存草稿', 'dfy-pi-ghost dfy-pi-save-draft', async () => { await savePi(bar, collectPi(), false); }),
     );
     panel.append(head, scroll, history, actions);
     document.body.appendChild(panel);
