@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v4.0.0
+// WhatsApp 翻译助手 background service worker v4.0.1
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 const HELPER = 'http://127.0.0.1:8765';
@@ -32,6 +32,7 @@ const MSG_ROUTES = {
   'dfy-helper-health': ['/health', 'GET', 3000],
   'dfy-update-check': ['/update/check', 'GET', 20000],
   'dfy-update-apply': ['/update/apply', 'POST', 180000],
+  'dfy-update-status': ['/update/status', 'GET', 5000],
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

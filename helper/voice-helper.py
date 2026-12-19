@@ -13,7 +13,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
-VERSION = "4.0.0"
+VERSION = "4.0.1"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -176,6 +176,31 @@ def _cli_stop():
     return 1
 _update_cache = {"at": 0, "data": None}
 _update_lock = threading.Lock()
+# v4.0.1 更新进度：扩展点「更新」后轮询 /update/status 显示阶段/文件数/百分比
+_update_progress = {"phase": "idle", "percent": 0, "message": "", "done": 0,
+                    "total": 0, "current": "", "error": "", "result": None,
+                    "started_at": 0, "updated_at": 0}
+_progress_lock = threading.Lock()
+
+def _set_progress(phase, percent, message, done=None, total=None, current=None,
+                  error="", result=None):
+    now = time.time()
+    with _progress_lock:
+        if phase == "checking" and _update_progress["phase"] not in ("checking",):
+            _update_progress["started_at"] = now
+        _update_progress.update(phase=phase, percent=max(0, min(100, int(percent))),
+                                message=message, error=error, result=result,
+                                updated_at=now)
+        if done is not None: _update_progress["done"] = done
+        if total is not None: _update_progress["total"] = total
+        if current is not None: _update_progress["current"] = current
+        snap = dict(_update_progress)
+    print(f"update progress: {phase} {snap['percent']}% {message}", flush=True)
+    return snap
+
+def update_progress():
+    with _progress_lock:
+        return dict(_update_progress)
 
 class UpdateError(Exception):
     pass
@@ -308,13 +333,19 @@ def _stage_update(man, manifest_url, td):
         if not isinstance(files, list) or not files:
             raise UpdateError("version.json 的 files 不是有效清单")
         names = []
-        for item in files:
+        total_files = len(files)
+        _set_progress("downloading", 10, f"准备下载 {total_files} 个文件",
+                      done=0, total=total_files, current="")
+        for idx, item in enumerate(files):
             if not isinstance(item, dict):
                 raise UpdateError("version.json 的 files 项格式不对")
             n = _safe_path(item.get("path"))
             if n in names:
                 raise UpdateError("version.json 的 files 有重复路径：" + n)
             url = urllib.parse.urljoin(manifest_url, str(item.get("url") or ""))
+            _set_progress("downloading", 10 + int(70 * idx / max(total_files, 1)),
+                          f"下载中 {idx + 1}/{total_files}：{n}",
+                          done=idx, total=total_files, current=n)
             if not item.get("url"):
                 raise UpdateError("version.json 的 files 缺 url：" + n)
             data, last_err = None, None
@@ -334,8 +365,12 @@ def _stage_update(man, manifest_url, td):
             with open(dst, "wb") as f:
                 f.write(data)
             names.append(n)
+            _set_progress("downloading", 10 + int(70 * len(names) / max(total_files, 1)),
+                          f"已下载 {len(names)}/{total_files}：{n}",
+                          done=len(names), total=total_files, current=n)
     else:
         zip_url = urllib.parse.urljoin(manifest_url, str(man["zip_url"]))
+        _set_progress("downloading", 20, "下载更新包中…", done=0, total=1, current="更新包")
         data, last_err = None, None
         for cand in _url_candidates(zip_url):
             try:
@@ -352,6 +387,7 @@ def _stage_update(man, manifest_url, td):
             zf = zipfile.ZipFile(io.BytesIO(data))
         except Exception:
             raise UpdateError("下载到的不是有效的 zip 包")
+        _set_progress("verifying", 75, "校验更新包中…", done=1, total=1, current="")
         names = _safe_members(zf)
         zf.extractall(td)
     if "extension/manifest.json" not in names:
@@ -361,8 +397,18 @@ def _stage_update(man, manifest_url, td):
     return names, new_ver
 
 def apply_update():
-    """下载最新版（逐文件或 zip），备份后覆盖 extension/helper。失败抛 UpdateError。"""
+    """下载最新版（逐文件或 zip），备份后覆盖 extension/helper。失败抛 UpdateError。
+    全程写 _update_progress，扩展轮询 /update/status 显示进度。"""
+    try:
+        return _apply_update_inner()
+    except Exception as e:
+        _set_progress("error", update_progress().get("percent") or 0,
+                      "更新失败", error=str(e)[:300])
+        raise
+
+def _apply_update_inner():
     with _update_lock:
+        _set_progress("checking", 3, "检查更新中…", done=0, total=0, current="")
         cfg = load_update_config()
         if not cfg["manifest_url"]:
             raise UpdateError("还没配置更新网址（helper/update-source.json 的 manifest_url 为空）")
@@ -370,8 +416,11 @@ def apply_update():
         if info["error"]:
             raise UpdateError("查更新失败：" + info["error"])
         if not info["update_available"]:
-            return {"ok": True, "updated": False, "current": info["current"],
-                    "latest": info["latest"], "message": "已经是最新版"}
+            result = {"ok": True, "updated": False, "current": info["current"],
+                      "latest": info["latest"], "message": "已经是最新版"}
+            _set_progress("done", 100, "已经是最新版", result=result)
+            return result
+        _set_progress("checking", 8, f"发现新版 v{info['latest']}，准备下载…")
         man = info["_manifest"]
         ext_dir = find_extension_dir(cfg)
         if not ext_dir or not os.path.isfile(os.path.join(ext_dir, "manifest.json")):
@@ -381,6 +430,7 @@ def apply_update():
             names, new_ver = _stage_update(man, info.get("_manifest_url") or cfg["manifest_url"], td)
             if _ver_tuple(new_ver) <= _ver_tuple(info["current"]):
                 raise UpdateError(f"更新包版本 {new_ver} 不比当前 {info['current']} 新，未覆盖")
+            _set_progress("installing", 84, "下载完成，备份旧版中…", current="")
             # 先备份旧版，出问题能手动拷回来
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             backup = os.path.join(parent, f"backup-v{info['current']}-{stamp}")
@@ -395,7 +445,9 @@ def apply_update():
                 shutil.copytree(BASE_DIR, os.path.join(backup, "helper"),
                                 ignore=shutil.ignore_patterns("__pycache__"))
             helper_updated = False
-            for n in names:
+            _set_progress("installing", 88, f"安装中 0/{len(names)} 个文件…",
+                          done=0, total=len(names), current="")
+            for _i, n in enumerate(names):
                 src = os.path.join(td, *n.split("/"))
                 if n.startswith("extension/"):
                     dst = os.path.join(ext_dir, *n.split("/")[1:])
@@ -413,11 +465,16 @@ def apply_update():
                     dst = os.path.join(parent, n)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
+                _set_progress("installing", 88 + int(11 * (_i + 1) / max(len(names), 1)),
+                              f"安装中 {_i + 1}/{len(names)}：{n}",
+                              done=_i + 1, total=len(names), current=n)
         _update_cache.update(at=0, data=None)
         print(f"updated {info['current']} -> {new_ver}, backup: {backup}", flush=True)
-        return {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
-                "backup": backup, "helper_updated": helper_updated,
-                "message": f"已更新到 v{new_ver}"}
+        result = {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
+                  "backup": backup, "helper_updated": helper_updated,
+                  "message": f"已更新到 v{new_ver}"}
+        _set_progress("done", 100, f"已更新到 v{new_ver}", current="", result=result)
+        return result
 
 def _public_update(info):
     return {k: v for k, v in info.items() if not k.startswith("_")}
@@ -458,6 +515,10 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path == "/update/status":
+            self._json(200, {"ok": True, "service": "dfy-voice-helper",
+                             "version": VERSION, "progress": update_progress()})
+            return
         if path in ("/version", "/update/check"):
             force = "force=1" in self.path
             info = check_update(force=force)
