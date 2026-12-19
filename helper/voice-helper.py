@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """本地语音转写助手：POST /transcribe (audio body) -> {text, lang}
-用 faster-whisper 本地转写（v4.5.3 提速：默认 base int8+beam1+VAD+所选语种提示，
+用 faster-whisper 本地转写（v4.6.0 提速：默认 base int8+beam1+VAD+所选语种提示，
 不再自动识别语种——实测自动识别让转写翻倍；质量太差才自动识别兜底重跑。
 音频内存解码不落临时文件、不起 ffmpeg 窗口。环境变量 DFY_WHISPER_MODEL=small 可换更准模型。
 启动: 双击 启动语音助手.vbs（完全静默后台+开机自启，日志 helper.log）；
@@ -14,10 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "4.5.3"
+VERSION = "4.6.0"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
-MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.5.3 默认 base：small 实测慢3倍，目标总耗时3-5秒
+MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
 # 门外贸俄文提示词：帮模型认准行业词/数字/地名，减少同音误转（语言仍自动检测，英/乌兹别克语音不受限）
 # 实测短提示词比长提示词又快又准（长提示词每段都要多解码）
 INITIAL_PROMPT = os.environ.get("DFY_WHISPER_PROMPT",

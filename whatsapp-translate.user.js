@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.5.3
+// @version      4.6.0
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.5.3（大肥鱼）
+// WhatsApp 翻译助手 v4.6.0（大肥鱼）
+// v4.6.0：去彩虹纹——单通道折射（删 RGB 色散/红蓝边缘光/彩色光晕/噪点），高级通透清玻璃；
+// 「检查更新」与「更新」合并为一个按钮（检查更新→更新 vX→更新中 x%→更新完成）。
 // v4.5.3：语音提速（默认 base 模型+按所选语种直转不自动识别+内存解码，目标总耗时3-5秒）+助手静默启动无窗口。
 // v4.5.2：玻璃通透滑杆从工具栏收进「设置」齿轮按钮的玻璃弹出面板，工具栏更干净；滑杆+百分比自动记住。
 // v4.5.1：去掉单独的更新进度卡，进度只显示在工具栏更新按钮里（更新中 x% + 按钮内填充条），失败只弹 toast。
@@ -49,7 +51,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.5.3';
+  const DFY_VERSION = '4.6.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -89,12 +91,10 @@
     box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(calc(100vw - 16px),860px); flex-wrap:nowrap; overflow:visible;
     padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
     background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
       radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.16 + var(--dfy-glass-t,.55)*.20)), rgba(255,255,255,0) 52%),
-      radial-gradient(90% 170% at 88% 130%, rgba(185,202,242,calc(.05 + var(--dfy-glass-t,.55)*.13)), rgba(185,202,242,0) 58%),
+      radial-gradient(90% 170% at 88% 130%, rgba(255,255,255,calc(.05 + var(--dfy-glass-t,.55)*.13)), rgba(255,255,255,0) 58%),
       linear-gradient(180deg, rgba(255,255,255,calc(.07 + var(--dfy-glass-t,.55)*.10)), rgba(255,255,255,.015) 42%, rgba(0,0,0,.10) 100%),
       rgba(24,24,27,var(--dfy-alpha,.55));
-    background-blend-mode:overlay,normal,normal,normal,normal;
     border:1px solid rgba(255,255,255,calc(.10 + var(--dfy-glass-t,.55)*.22));
     border-radius:999px;
     text-shadow:0 1px 8px rgba(0,0,0,.45);
@@ -107,15 +107,15 @@
       inset 0 8px 16px rgba(255,255,255,.05),
       0 10px 34px rgba(0,0,0,.34),
       0 2px 8px rgba(0,0,0,.22),
-      0 0 48px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
+      0 0 48px rgba(0,0,0,calc(.06 + var(--dfy-glass-t,.55)*.16));
     font-family:inherit; animation:dfyGlassIn .25s ease-out;
   }
   #dfy-toolbar::before{
     content:""; position:absolute; inset:-16px -8px; z-index:-1; pointer-events:none;
     border-radius:999px; filter:blur(18px);
     background:
-      radial-gradient(55% 120% at 22% 50%, rgba(175,198,242,.30), rgba(175,198,242,0) 70%),
-      radial-gradient(50% 120% at 78% 50%, rgba(242,214,178,.20), rgba(242,214,178,0) 70%);
+      radial-gradient(55% 120% at 22% 50%, rgba(255,255,255,.30), rgba(255,255,255,0) 70%),
+      radial-gradient(50% 120% at 78% 50%, rgba(255,255,255,.20), rgba(255,255,255,0) 70%);
     animation:dfyHalo 6s ease-in-out infinite alternate;
   }
   #dfy-toolbar[data-dfy-theme="light"]{
@@ -125,23 +125,21 @@
     --dfy-line:rgba(0,0,0,.09);
     --dfy-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-inv-text:#f5f5f7;
     background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
       radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45)), rgba(255,255,255,0) 52%),
-      radial-gradient(90% 170% at 88% 130%, rgba(175,196,240,calc(.06 + var(--dfy-glass-t,.55)*.16)), rgba(175,196,240,0) 58%),
-      linear-gradient(180deg, rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.30)), rgba(255,255,255,.04) 42%, rgba(90,105,140,.10) 100%),
+      radial-gradient(90% 170% at 88% 130%, rgba(255,255,255,calc(.06 + var(--dfy-glass-t,.55)*.16)), rgba(255,255,255,0) 58%),
+      linear-gradient(180deg, rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.30)), rgba(255,255,255,.04) 42%, rgba(0,0,0,.10) 100%),
       rgba(248,248,250,var(--dfy-alpha-l,.58));
-    background-blend-mode:soft-light,normal,normal,normal,normal;
     border-color:rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45));
     text-shadow:0 1px 6px rgba(255,255,255,.55);
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.95),
-      inset 0 -1px 0 rgba(90,105,140,.18),
+      inset 0 -1px 0 rgba(0,0,0,.18),
       inset 1px 0 0 rgba(255,255,255,.55),
-      inset -1px 0 0 rgba(160,180,225,.25),
-      inset 0 -10px 18px rgba(90,105,140,.12),
+      inset -1px 0 0 rgba(0,0,0,.25),
+      inset 0 -10px 18px rgba(0,0,0,.12),
       0 10px 34px rgba(30,40,70,.16),
       0 2px 8px rgba(30,40,70,.10),
-      0 0 48px rgba(160,180,225,calc(.08 + var(--dfy-glass-t,.55)*.20));
+      0 0 48px rgba(0,0,0,calc(.08 + var(--dfy-glass-t,.55)*.20));
   }
   #dfy-toolbar button{ -webkit-tap-highlight-color:transparent; }
   #dfy-toolbar .dfy-seg{
@@ -159,7 +157,7 @@
   #dfy-toolbar .dfy-seg button:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-seg button.dfy-active{
     background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), inset 1px 0 0 rgba(255,255,255,.5), 0 3px 14px rgba(0,0,0,.28), 0 0 18px rgba(190,205,240,.28); text-shadow:none;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(0,0,0,.22), inset 1px 0 0 rgba(255,255,255,.5), 0 3px 14px rgba(0,0,0,.28), 0 0 18px rgba(255,255,255,.28); text-shadow:none;
   }
   /* 发文语种下拉（v4.5）：玻璃菜单浮在工具栏上方 */
   #dfy-toolbar .dfy-lang-wrap{ position:relative; flex:none; }
@@ -167,7 +165,7 @@
     appearance:none; border:none; cursor:pointer; white-space:nowrap; font-family:inherit;
     display:inline-flex; align-items:center; gap:5px; padding:7px 12px; border-radius:999px;
     background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-size:12px; font-weight:600;
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), 0 3px 14px rgba(0,0,0,.28);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(0,0,0,.22), 0 3px 14px rgba(0,0,0,.28);
     transition:opacity .18s ease, transform .12s ease;
   }
   #dfy-toolbar .dfy-lang-btn:hover{ opacity:.9; }
@@ -247,19 +245,26 @@
   #dfy-toolbar .dfy-phrase-btn:active,#dfy-toolbar .dfy-pi-btn:active{ transform:scale(.97); }
   #dfy-toolbar.dfy-collapsed .dfy-phrase-btn,#dfy-toolbar.dfy-collapsed .dfy-pi-btn{ display:none; }
   #dfy-toolbar .dfy-update-btn{
-    appearance:none; flex:none; display:none; align-items:center; gap:6px;
-    border:none; background:var(--dfy-inv-bg); color:var(--dfy-inv-text);
+    appearance:none; flex:none; display:inline-flex; align-items:center; gap:6px;
+    border:1px solid transparent; background:transparent; color:var(--dfy-sub);
     border-radius:999px; padding:6px 12px; font-size:12px; font-weight:600;
     cursor:pointer; white-space:nowrap; font-family:inherit;
     transition:opacity .18s ease, transform .12s ease;
   }
   #dfy-toolbar .dfy-update-btn::before{
-    content:""; width:7px; height:7px; border-radius:50%; background:#e8a33d; flex:none;
+    content:""; width:7px; height:7px; border-radius:50%; background:transparent; flex:none;
+    box-shadow:inset 0 0 0 1.5px var(--dfy-sub); transition:background .18s ease, box-shadow .18s ease;
   }
+  #dfy-toolbar .dfy-update-btn.dfy-has-new{
+    background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
+  }
+  #dfy-toolbar .dfy-update-btn.dfy-has-new::before{
+    background:#e8a33d; box-shadow:none;
+  }
+  #dfy-toolbar .dfy-update-btn.dfy-checking{ color:var(--dfy-text); }
   #dfy-toolbar .dfy-update-btn:hover{ opacity:.88; }
   #dfy-toolbar .dfy-update-btn:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-update-btn:disabled{ opacity:.5; cursor:default; transform:none; }
-  #dfy-toolbar .dfy-update-btn.dfy-show{ display:inline-flex; }
   /* v4.5.1 更新进度只在按钮里：橙色填充条从左往右涨，文字居上层 */
   #dfy-toolbar .dfy-update-btn{ position:relative; overflow:hidden; isolation:isolate; }
   #dfy-toolbar .dfy-update-btn::before{ position:relative; z-index:1; }
@@ -274,14 +279,6 @@
   }
   #dfy-toolbar .dfy-update-btn.dfy-updating{ opacity:1; cursor:default; }
   #dfy-toolbar .dfy-update-btn.dfy-updating:disabled{ opacity:1; }
-  #dfy-toolbar .dfy-check-btn{
-    appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
-    border-radius:999px; padding:6px 8px; font-size:11px; font-weight:500;
-    cursor:pointer; white-space:nowrap; font-family:inherit;
-  }
-  #dfy-toolbar .dfy-check-btn:hover{ color:var(--dfy-text); background:var(--dfy-hover); }
-  #dfy-toolbar .dfy-check-btn:disabled{ opacity:.5; cursor:default; }
-  #dfy-toolbar.dfy-collapsed .dfy-check-btn{ display:none; }
   /* 苹果玻璃放大镜：透镜鼓起（JS 按指针距离缩放）+ 镜面高光跟随指针 + 弹簧回弹 */
   #dfy-toolbar > button, #dfy-toolbar .dfy-seg button{
     position:relative; overflow:hidden; transform-origin:center 60%;
@@ -301,8 +298,8 @@
   }
   #dfy-toolbar > button:hover::after, #dfy-toolbar .dfy-seg button:hover::after{ opacity:1; }
   #dfy-toolbar > button:hover, #dfy-toolbar .dfy-seg button:hover{
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(190,205,245,.18),
-      0 6px 18px rgba(0,0,0,.20), 0 0 20px rgba(190,205,245,.32);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(255,255,255,.18),
+      0 6px 18px rgba(0,0,0,.20), 0 0 20px rgba(255,255,255,.32);
     z-index:2;
   }
   #dfy-toolbar > button:active, #dfy-toolbar .dfy-seg button:active{
@@ -326,7 +323,7 @@
   }
   #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-btn{
     background:rgba(255,255,255,.28); border-color:rgba(0,0,0,.10);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 10px rgba(90,105,140,.10);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 10px rgba(0,0,0,.10);
   }
   #dfy-toolbar .dfy-settings-pop{
     position:absolute; right:0; bottom:calc(100% + 10px); z-index:10001;
@@ -339,9 +336,9 @@
     border:1px solid rgba(255,255,255,calc(.18 + var(--dfy-glass-t,.55)*.20));
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,calc(.38 + var(--dfy-glass-t,.55)*.38)),
-      inset 1px 0 0 rgba(255,96,96,.12), inset -1px 0 0 rgba(96,170,255,.16),
+      inset 1px 0 0 rgba(255,255,255,.12), inset -1px 0 0 rgba(255,255,255,.16),
       inset 0 -14px 24px rgba(0,0,0,.14),
-      0 18px 50px rgba(0,0,0,.42), 0 0 42px rgba(175,195,235,.14);
+      0 18px 50px rgba(0,0,0,.42), 0 0 42px rgba(0,0,0,.14);
     animation:dfyGlassIn .18s ease;
   }
   #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-pop{
@@ -352,8 +349,8 @@
     border-color:rgba(255,255,255,calc(.45 + var(--dfy-glass-t,.55)*.40));
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,.95),
-      inset 1px 0 0 rgba(255,96,96,.10), inset -1px 0 0 rgba(96,170,255,.14),
-      0 18px 50px rgba(30,40,70,.22), 0 0 42px rgba(160,180,225,.16);
+      inset 1px 0 0 rgba(255,255,255,.10), inset -1px 0 0 rgba(255,255,255,.14),
+      0 18px 50px rgba(30,40,70,.22), 0 0 42px rgba(0,0,0,.16);
   }
   #dfy-toolbar .dfy-settings-wrap.dfy-open .dfy-settings-pop{ display:block; }
   #dfy-toolbar .dfy-settings-head{
@@ -369,7 +366,7 @@
   #dfy-toolbar .dfy-glass-ctl > span{ display:block; margin-bottom:8px; font-weight:500; }
   #dfy-toolbar .dfy-settings-hint{ margin-top:8px; color:var(--dfy-sub); font-size:11px; line-height:1.35; }
   #dfy-toolbar .dfy-min{ flex:none; margin-left:2px; }
-  #dfy-toolbar .dfy-update-btn,#dfy-toolbar .dfy-check-btn{
+  #dfy-toolbar .dfy-update-btn{
     flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
   }
   @media (max-width:1180px){
@@ -379,12 +376,10 @@
     #dfy-toolbar .dfy-auto{ padding:5px 5px; }
     #dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn{ padding:6px 8px; }
     #dfy-toolbar .dfy-update-btn{ padding:6px 8px; }
-    #dfy-toolbar .dfy-check-btn{ padding:6px 4px; }
-  }
+    }
   @media (max-width:900px){
-    #dfy-toolbar .dfy-check-btn{ display:none; }
-  }
-  #dfy-toolbar.dfy-collapsed .dfy-settings-wrap{ display:none; }
+    }
+  #dfy-toolbar.dfy-collapsed .dfy-settings-wrap,#dfy-toolbar.dfy-collapsed .dfy-update-btn{ display:none; }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]{
     -webkit-appearance:none; appearance:none; width:100%; height:5px; border-radius:999px;
     background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
@@ -394,7 +389,7 @@
     -webkit-appearance:none; appearance:none; width:16px; height:16px; border-radius:50%;
     background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
     border:1px solid rgba(127,127,127,.45);
-    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(255,255,255,.45);
     transition:transform .25s cubic-bezier(.34,1.56,.64,1);
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.08); }
@@ -402,7 +397,7 @@
     width:16px; height:16px; border-radius:50%;
     background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
     border:1px solid rgba(127,127,127,.45);
-    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
+    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(255,255,255,.45);
   }
   /* ---------- toast ---------- */
   #dfy-toast{
@@ -413,7 +408,7 @@
       rgba(24,24,27,calc(var(--dfy-alpha,.55)*.88 + .06));
     border:1px solid rgba(255,255,255,.14);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 8px 28px rgba(0,0,0,.28),
-      0 0 36px rgba(175,195,235,.16);
+      0 0 36px rgba(0,0,0,.16);
     pointer-events:none; opacity:0; transform:translateY(4px);
     transition:opacity .22s ease, transform .22s ease;
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
@@ -423,11 +418,9 @@
   .dfy-translation{
     margin-top:6px; padding:8px 11px 9px;
     background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
       radial-gradient(110% 160% at 8% -30%, rgba(255,255,255,.16), rgba(255,255,255,0) 55%),
       linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(0,0,0,.08)),
       rgba(127,127,127,.12);
-    background-blend-mode:overlay,normal,normal,normal;
     border:1px solid rgba(255,255,255,.16);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -8px 14px rgba(0,0,0,.14), inset 1px 0 0 rgba(255,255,255,.08), 0 4px 16px rgba(0,0,0,.12);
     border-radius:12px; font-size:13px; line-height:1.5; color:inherit;
@@ -479,8 +472,7 @@
     --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.80) 52%, rgba(205,213,228,.74)); --dfy-p-inv-text:#17181c;
     position:fixed; z-index:9998; display:none; flex-direction:column; box-sizing:border-box;
     background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
-      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,calc(.06 + var(--dfy-glass-t,.55)*.14)), rgba(185,202,242,0) 60%),
+      radial-gradient(120% 60% at 18% 0%, rgba(255,255,255,calc(.06 + var(--dfy-glass-t,.55)*.14)), rgba(255,255,255,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,216,182,.08), rgba(242,216,182,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 32%),
       rgba(24,24,27,calc(var(--dfy-alpha,.55)*.92 + .04));
@@ -492,7 +484,7 @@
       inset -1px 0 0 rgba(190,205,255,.11),
       inset 0 -18px 32px rgba(0,0,0,.20),
       0 18px 52px rgba(0,0,0,.36),
-      0 0 64px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
+      0 0 64px rgba(0,0,0,calc(.06 + var(--dfy-glass-t,.55)*.16));
     color:var(--dfy-p-text); font-size:13px; font-family:inherit;
     animation:dfyGlassIn .25s ease-out; overflow:hidden;
   }
@@ -505,15 +497,14 @@
     --dfy-p-focus:rgba(0,0,0,.38);
     --dfy-p-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-p-inv-text:#f5f5f7;
     background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
-      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,calc(.08 + var(--dfy-glass-t,.55)*.18)), rgba(175,196,240,0) 60%),
-      radial-gradient(100% 55% at 88% 0%, rgba(242,214,178,.14), rgba(242,214,178,0) 60%),
+      radial-gradient(120% 60% at 18% 0%, rgba(255,255,255,calc(.08 + var(--dfy-glass-t,.55)*.18)), rgba(255,255,255,0) 60%),
+      radial-gradient(100% 55% at 88% 0%, rgba(255,255,255,.14), rgba(255,255,255,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,0) 32%),
       rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.92 + .04));
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.95),
       0 16px 48px rgba(0,0,0,.14),
-      0 0 64px rgba(160,180,225,.24);
+      0 0 64px rgba(0,0,0,.24);
   }
   #dfy-phrases{ width:min(92vw,430px); max-height:min(62vh,520px); }
   #dfy-pi{ width:min(94vw,560px); max-height:min(78vh,720px); }
@@ -734,7 +725,7 @@
   }
   /* 工具栏本体：中性微 tint + 指针镜面光（--dfy-lx/--dfy-ly 由 JS 跟随指针），无噪点无彩色渐变 */
   #dfy-toolbar{
-    --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.40), rgba(255,255,255,.20) 48%, rgba(255,255,255,.11));
+    --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.16) 48%, rgba(255,255,255,.08));
     --dfy-inv-text:#ffffff;
     background:
       radial-gradient(230px 100px at var(--dfy-lx,18%) var(--dfy-ly,-40%),
@@ -746,13 +737,13 @@
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,calc(.42 + var(--dfy-glass-t,.55)*.40)),
       inset 0 -1.5px 0 rgba(0,0,0,.30),
-      inset 1.5px 0 0 rgba(255,96,96,.15),
-      inset -1.5px 0 0 rgba(96,170,255,.19),
+      inset 1.5px 0 0 rgba(255,255,255,.15),
+      inset -1.5px 0 0 rgba(255,255,255,.19),
       inset 0 -12px 20px rgba(0,0,0,.16),
       inset 0 10px 18px rgba(255,255,255,.05),
       0 12px 36px rgba(0,0,0,.34), 0 2px 8px rgba(0,0,0,.22);
   }
-  #dfy-toolbar::before{ opacity:.45; filter:blur(22px); }
+  #dfy-toolbar::before{ opacity:.16; filter:blur(26px); }
   #dfy-toolbar::after{
     content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
     background:linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,0) 38%);
@@ -763,16 +754,16 @@
     background:
       radial-gradient(230px 100px at var(--dfy-lx,18%) var(--dfy-ly,-40%),
         rgba(255,255,255,calc(.30 + var(--dfy-glass-t,.55)*.40)), rgba(255,255,255,0) 62%),
-      linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,0) 46%, rgba(90,105,140,.07)),
+      linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,0) 46%, rgba(0,0,0,.07)),
       rgba(246,246,249,var(--dfy-alpha-l,.45));
     border-color:rgba(255,255,255,calc(.45 + var(--dfy-glass-t,.55)*.40));
     text-shadow:0 1px 8px rgba(255,255,255,.65), 0 0 3px rgba(255,255,255,.5);
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,.95),
-      inset 0 -1.5px 0 rgba(90,105,140,.20),
-      inset 1.5px 0 0 rgba(255,96,96,.13),
-      inset -1.5px 0 0 rgba(96,170,255,.17),
-      inset 0 -12px 20px rgba(90,105,140,.10),
+      inset 0 -1.5px 0 rgba(0,0,0,.20),
+      inset 1.5px 0 0 rgba(255,255,255,.13),
+      inset -1.5px 0 0 rgba(255,255,255,.17),
+      inset 0 -12px 20px rgba(0,0,0,.10),
       0 12px 36px rgba(30,40,70,.16), 0 2px 8px rgba(30,40,70,.10);
   }
   #dfy-toolbar .dfy-seg{
@@ -783,7 +774,7 @@
   #dfy-toolbar .dfy-phrase-btn.dfy-open,#dfy-toolbar .dfy-pi-btn.dfy-open,
   #dfy-toolbar .dfy-update-btn{
     box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75), inset 0 -8px 14px rgba(0,0,0,.14),
-      inset 1px 0 0 rgba(255,96,96,.14), inset -1px 0 0 rgba(96,170,255,.18),
+      inset 1px 0 0 rgba(255,255,255,.14), inset -1px 0 0 rgba(255,255,255,.18),
       0 4px 16px rgba(0,0,0,.22);
     text-shadow:0 1px 8px rgba(0,0,0,.40);
   }
@@ -795,11 +786,11 @@
   #dfy-toolbar[data-dfy-theme="light"] .dfy-phrase-btn,
   #dfy-toolbar[data-dfy-theme="light"] .dfy-pi-btn{
     background:rgba(255,255,255,.28); border-color:rgba(0,0,0,.10);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 10px rgba(90,105,140,.10);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 10px rgba(0,0,0,.10);
   }
   /* 面板：同材质，tint 略实保证表单可读；镜面光跟随指针 */
   #dfy-phrases,#dfy-pi{
-    --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.40), rgba(255,255,255,.20) 48%, rgba(255,255,255,.11));
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.16) 48%, rgba(255,255,255,.08));
     --dfy-p-inv-text:#ffffff;
     background:
       radial-gradient(420px 240px at var(--dfy-lx,20%) var(--dfy-ly,-10%),
@@ -810,8 +801,8 @@
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,calc(.38 + var(--dfy-glass-t,.55)*.38)),
       inset 0 -1.5px 0 rgba(0,0,0,.30),
-      inset 1.5px 0 0 rgba(255,96,96,.13),
-      inset -1.5px 0 0 rgba(96,170,255,.17),
+      inset 1.5px 0 0 rgba(255,255,255,.13),
+      inset -1.5px 0 0 rgba(255,255,255,.17),
       inset 0 -20px 36px rgba(0,0,0,.16),
       0 20px 54px rgba(0,0,0,.38);
   }
@@ -826,8 +817,8 @@
     border-color:rgba(255,255,255,calc(.45 + var(--dfy-glass-t,.55)*.40));
     box-shadow:
       inset 0 1.5px 0 rgba(255,255,255,.95),
-      inset 1.5px 0 0 rgba(255,96,96,.11),
-      inset -1.5px 0 0 rgba(96,170,255,.15),
+      inset 1.5px 0 0 rgba(255,255,255,.11),
+      inset -1.5px 0 0 rgba(255,255,255,.15),
       0 20px 54px rgba(30,40,70,.18);
   }
   /* toast / 译文块：去噪点，轻 tint */
@@ -836,8 +827,8 @@
       linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,0) 55%),
       rgba(26,26,30,calc(var(--dfy-alpha,.42)*.85 + .14));
     border-color:rgba(255,255,255,.24);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45), inset 1px 0 0 rgba(255,96,96,.12),
-      inset -1px 0 0 rgba(96,170,255,.16), 0 10px 30px rgba(0,0,0,.30);
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45), inset 1px 0 0 rgba(255,255,255,.12),
+      inset -1px 0 0 rgba(255,255,255,.16), 0 10px 30px rgba(0,0,0,.30);
   }
   .dfy-translation{
     background:
@@ -845,8 +836,8 @@
       linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 45%, rgba(0,0,0,.06)),
       rgba(127,127,127,.10);
     border-color:rgba(255,255,255,.18);
-    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.34), inset 1px 0 0 rgba(255,96,96,.10),
-      inset -1px 0 0 rgba(96,170,255,.14), inset 0 -8px 14px rgba(0,0,0,.10),
+    box-shadow:inset 0 1.5px 0 rgba(255,255,255,.34), inset 1px 0 0 rgba(255,255,255,.10),
+      inset -1px 0 0 rgba(255,255,255,.14), inset 0 -8px 14px rgba(0,0,0,.10),
       0 4px 16px rgba(0,0,0,.10);
   }
 
@@ -3148,21 +3139,30 @@
   function setUpdateBtnProgress(btn, percent, text) {
     const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
     btn.style.setProperty('--dfy-upd-pct', pct + '%');
-    btn.classList.add('dfy-show', 'dfy-updating');
+    btn.classList.add('dfy-updating');
     setUpdateBtnLabel(btn, text || ('更新中 ' + pct + '%'));
     return pct;
   }
+  let dfyChecking = false;
   function paintUpdateBtn() {
     const btn = document.querySelector('#dfy-toolbar .dfy-update-btn');
     if (!btn || dfyUpdating) return;
     btn.classList.remove('dfy-updating');
     btn.style.setProperty('--dfy-upd-pct', '0%');
-    if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
+    btn.disabled = false;
+    if (dfyChecking) {
+      btn.classList.remove('dfy-has-new'); btn.classList.add('dfy-checking');
+      btn.disabled = true;
+      setUpdateBtnLabel(btn, '检查中…');
+      btn.title = '正在多线路检查新版…';
+    } else if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
+      btn.classList.remove('dfy-checking'); btn.classList.add('dfy-has-new');
       setUpdateBtnLabel(btn, '更新 v' + dfyUpdateInfo.latest);
       btn.title = '有新版 v' + dfyUpdateInfo.latest + (dfyUpdateInfo.notes ? '：' + dfyUpdateInfo.notes : '') + '。点一下自动下载覆盖（旧版会备份），进度显示在按钮里';
-      btn.classList.add('dfy-show');
     } else {
-      btn.classList.remove('dfy-show');
+      btn.classList.remove('dfy-checking', 'dfy-has-new');
+      setUpdateBtnLabel(btn, '检查更新');
+      btn.title = '立即多线路检查新版（绕过缓存）；有新版时这里变成「更新」';
     }
   }
   let dfyCheckPromise = null;
@@ -3174,7 +3174,7 @@
     if (r.error) {
       showToast(bar, '查更新失败：' + r.error + '。请双击 helper/启动语音助手.bat 启动/重启助手后再点检查更新', 9000);
     } else if (r.hasNew) {
-      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级' + oldHelper, 9000);
+      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），点同一个按钮升级' + oldHelper, 9000);
     } else {
       showToast(bar, '已是最新版 v' + DFY_OWN_VERSION
         + (r.checkedAt ? '（' + String(r.checkedAt).slice(11, 19) + ' 检查）' : '') + oldHelper, 7000);
@@ -3208,25 +3208,23 @@
   }
   async function checkForUpdate(manual) {
     const bar = document.getElementById('dfy-toolbar');
-    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
     if (manual && bar) {
-      // 手动点必有即时反馈，哪怕自动检查正在进行
       showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
-      if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
     }
+    dfyChecking = true; paintUpdateBtn();
     if (!dfyCheckPromise) {
       dfyCheckPromise = doCheckForUpdate(manual).finally(() => { dfyCheckPromise = null; });
     }
     let r;
     try { r = await dfyCheckPromise; }
     catch (e) { r = { error: classifyHelperError(e) }; }
-    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    dfyChecking = false; paintUpdateBtn();
     if (manual) toastCheckResult(bar, r);
     else if (r && r.hasNew && bar) {
       const key = 'dfyUpdateToasted-' + r.latest;
       if (!sessionStorage.getItem(key)) {
         sessionStorage.setItem(key, '1');
-        showToast(bar, '翻译助手有新版 v' + r.latest + '，点工具栏「更新」即可');
+        showToast(bar, '翻译助手有新版 v' + r.latest + '，点工具栏更新按钮即可');
       }
     }
     return r;
@@ -3287,7 +3285,7 @@
       finished = true; clearInterval(ticker);
       if (outcome.ok && outcome.r && outcome.r.updated) {
         const r = outcome.r;
-        setPct(100, '更新完成 100%');
+        setPct(100, '更新完成');
         const note = r.helper_restarting
           ? '语音助手正在自动重启到新版，稍等几秒；工具栏会自动原地换成新版，不用刷新 WhatsApp'
           : r.helper_updated
@@ -3304,7 +3302,7 @@
           }
         }
         for (let n = 3; n >= 1; n--) {
-          setPct(100, '更新完成 100%');
+          setPct(100, '更新完成');
           btn.title = '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版。' + note;
           await new Promise((res) => setTimeout(res, 1000));
         }
@@ -3315,7 +3313,7 @@
         } else location.reload();
         dfyUpdating = false;
       } else if (outcome.ok) {
-        setPct(100, '更新完成 100%');
+        setPct(100, '更新完成');
         btn.disabled = false;
         dfyUpdating = false;
         paintUpdateBtn();
@@ -3368,8 +3366,7 @@
   // ---------- v4.4 实时玻璃折射 ----------
   // 位移图按圆角矩形 SDF 生成：中心零位移（文字区背景不扭），越靠边缘位移越强，
   // 采样方向沿外法线——背景被拉进玻璃边缘，就是液态玻璃的折射边。
-  // feTurbulence 叠一层低频微扰让折射带一点液体感；RGB 三通道位移量差 ~6%
-  // 产生色散边。滑杆越透：tint 越淡、模糊越小、位移 scale 越大。
+  // v4.6 单通道位移、无色散：只有干净的边缘折射。滑杆越透 tint 越淡、模糊越小。
   let dfyGlassT = 0.55;
   const dfyGlassSizes = {}; // filterId -> "wxh" 已生成位移图的尺寸
   function dfyRefractionSupported() {
@@ -3379,22 +3376,12 @@
          CSS.supports('-webkit-backdrop-filter', 'url(#dfy-glass-bar) blur(2px)')));
     } catch (e) { return false; }
   }
-  function dfyGlassFilterSvg(id, turbFreq) {
-    const chan = (name, ratio, matrix) =>
-      '<feDisplacementMap in="SourceGraphic" in2="dfyMap" data-dfy-disp="' + id + '" data-dfy-ratio="' + ratio +
-      '" scale="20" xChannelSelector="R" yChannelSelector="G" result="d' + name + '"/>' +
-      '<feColorMatrix in="d' + name + '" type="matrix" values="' + matrix + '" result="c' + name + '"/>';
+  function dfyGlassFilterSvg(id) {
+    // v4.6 单通道位移：整幅图同一位移，无 RGB 分通道、无 turbulence 微扰——零色散零彩虹纹
     return '<filter id="' + id + '" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">' +
-      '<feImage data-dfy-map="' + id + '" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="dfyEdge"/>' +
-      '<feTurbulence data-dfy-turb="' + id + '" type="fractalNoise" baseFrequency="' + turbFreq +
-      '" numOctaves="2" seed="7" x="0" y="0" width="100%" height="100%" result="dfyNoiseRaw"/>' +
-      '<feColorMatrix in="dfyNoiseRaw" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 0 0 0.5  0 0 0 0 1" result="dfyNoise"/>' +
-      '<feComposite in="dfyEdge" in2="dfyNoise" operator="arithmetic" k1="0" k2="1" k3="0.13" k4="-0.065" result="dfyMap"/>' +
-      chan('R', '1', '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0') +
-      chan('G', '0.94', '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0') +
-      chan('B', '0.88', '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0') +
-      '<feBlend in="cR" in2="cG" mode="screen" result="dfyRG"/>' +
-      '<feBlend in="dfyRG" in2="cB" mode="screen"/>' +
+      '<feImage data-dfy-map="' + id + '" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="dfyMap"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="dfyMap" data-dfy-disp="' + id +
+      '" scale="12" xChannelSelector="R" yChannelSelector="G"/>' +
       '</filter>';
   }
   function ensureGlassSvg() {
@@ -3406,8 +3393,8 @@
     svg.setAttribute('aria-hidden', 'true');
     svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;';
     svg.innerHTML = '<defs>' +
-      dfyGlassFilterSvg('dfy-glass-bar', '0.011 0.09') +
-      dfyGlassFilterSvg('dfy-glass-panel', '0.012 0.012') +
+      dfyGlassFilterSvg('dfy-glass-bar') +
+      dfyGlassFilterSvg('dfy-glass-panel') +
       '</defs>';
     (document.body || document.documentElement).appendChild(svg);
     document.documentElement.classList.add('dfy-refract');
@@ -3470,12 +3457,12 @@
   }
   function dfyGlassScale(id) {
     // scale = 2×最大采样偏移(px)；越透折射越强
-    return id === 'dfy-glass-bar' ? 12 + 22 * dfyGlassT : 20 + 30 * dfyGlassT;
+    return id === 'dfy-glass-bar' ? 7 + 9 * dfyGlassT : 10 + 12 * dfyGlassT; //  subtle edge only
   }
   function dfyApplyGlassScales() {
     document.querySelectorAll('[data-dfy-disp]').forEach((n) => {
       const base = dfyGlassScale(n.getAttribute('data-dfy-disp'));
-      n.setAttribute('scale', (base * Number(n.getAttribute('data-dfy-ratio') || 1)).toFixed(1));
+      n.setAttribute('scale', base.toFixed(1));
     });
   }
   function dfyUpdateGlassFilter(el, id, radius, band) {
@@ -3522,10 +3509,10 @@
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
-    const alpha = 0.94 - 0.86 * t;          // .94 -> .08（拉满几乎全透，只剩折射边）
-    const blur = (7 - 6.2 * t).toFixed(1);  // 7px -> 0.8px（越透越清晰，不再磨砂）
-    const sat = Math.round(105 + 60 * t);   // 105% -> 165%（中性，不染绿）
-    const bright = (1.0 + 0.06 * t).toFixed(3);
+    const alpha = 0.72 - 0.66 * t;          // .72 -> .06（清玻璃：默认就通透，拉满近全透）
+    const blur = (5 - 3.8 * t).toFixed(1);  // 5px -> 1.2px（轻柔化，清而不糊）
+    const sat = Math.round(100 + 12 * t);   // 100% -> 112%（不放大颜色，杜绝彩虹纹）
+    const bright = (1.0 + 0.03 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
     root.setProperty('--dfy-alpha-l', Math.max(0.15, Math.min(0.96, alpha + 0.03)).toFixed(3));
@@ -3670,14 +3657,13 @@
     const btnUpdate = document.createElement('button');
     btnUpdate.type = 'button';
     btnUpdate.className = 'dfy-update-btn';
-    btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">更新</span>';
-    btnUpdate.onclick = () => applyUpdateFromToolbar(bar, btnUpdate);
-    const btnCheck = document.createElement('button');
-    btnCheck.type = 'button';
-    btnCheck.className = 'dfy-check-btn';
-    btnCheck.textContent = '检查更新';
-    btnCheck.title = '立即多线路检查新版（绕过缓存）';
-    btnCheck.onclick = () => checkForUpdate(true);
+    btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">检查更新</span>';
+    btnUpdate.title = '立即多线路检查新版（绕过缓存）；有新版时这里变成「更新」';
+    btnUpdate.onclick = () => {
+      if (dfyUpdating || dfyChecking) return;
+      if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) applyUpdateFromToolbar(bar, btnUpdate);
+      else checkForUpdate(true);
+    };
     // 设置（v4.5.2）：通透滑杆收进齿轮按钮的玻璃弹出面板，工具栏更干净
     const settingsWrap = document.createElement('div');
     settingsWrap.className = 'dfy-settings-wrap';
@@ -3779,7 +3765,7 @@
       }
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
-    bar.append(langWrap, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, settingsWrap, btnMin);
+    bar.append(langWrap, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     document.body.appendChild(bar);
