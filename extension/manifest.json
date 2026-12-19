@@ -29,7 +29,7 @@
   ],
   "manifest_version": 3,
   "name": "WhatsApp 翻译助手（大肥鱼）",
-  "version": "4.9.9",
+  "version": "5.0.0",
   "background": {
     "service_worker": "background.js"
   },

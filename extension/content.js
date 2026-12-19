@@ -1,4 +1,6 @@
-// WhatsApp 翻译助手 v4.9.9（大肥鱼）
+// WhatsApp 翻译助手 v5.0.0（大肥鱼）
+// v5.0.0：「生成 PI PDF」按钮旁加生成语言快捷选择（纯英/纯俄/英俄/中英/中俄），
+// 与表单顶部选择同步、自动记住，PDF/打印/摘要同步。
 // v4.9.9：玻璃通透质感终版精修——tint 更薄、blur 更细、对比微提，
 // 顶部镜面与底部沉影分层，按钮半透玻璃；漫射光小区域、面板实色不变。
 // v4.9.8：更新只点一遍——手动点「检查更新」查到新版直接同一次点击下载安装，
@@ -68,7 +70,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.9';
+  const DFY_VERSION = '5.0.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -690,6 +692,14 @@
     color:var(--dfy-p-text); border:1px solid var(--dfy-p-line); background:transparent;
   }
   #dfy-pi .dfy-pi-ghost:hover{ background:var(--dfy-p-item-hover); }
+  #dfy-pi .dfy-pi-lang-quick{
+    display:inline-flex; flex-direction:row; align-items:center; gap:6px;
+    font-size:12px; font-weight:600; color:var(--dfy-p-sub); white-space:nowrap;
+  }
+  #dfy-pi .dfy-pi-lang-quick select{
+    width:auto; padding:7px 26px 7px 11px; border-radius:999px;
+    font-size:12px; font-weight:600; cursor:pointer;
+  }
   #dfy-pi .dfy-pi-history{ display:none; overflow-y:auto; padding:2px 14px 13px; }
   #dfy-pi.dfy-pi-hist .dfy-pi-scroll,#dfy-pi.dfy-pi-hist .dfy-pi-actions{ display:none; }
   #dfy-pi.dfy-pi-hist .dfy-pi-history{ display:block; }
@@ -3288,26 +3298,41 @@
     lab.appendChild(el);
     return lab;
   }
-  function piLangField() {
-    const lab = document.createElement('label');
-    lab.className = 'dfy-pi-wide';
-    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印/摘要，自动记住）'));
+  const PI_LANG_OPTIONS = [['en', 'English only · 纯英文', '纯英文 EN'], ['ru', 'Русский · 纯俄文', '纯俄文 RU'],
+    ['en-ru', 'English + Русский · 英俄双语', '英俄 EN+RU'], ['zh-en', '中文 + English · 中英双语', '中英 ZH+EN'],
+    ['zh-ru', '中文 + Русский · 中俄双语', '中俄 ZH+RU']];
+  function piLangSelect(short) {
     const sel = document.createElement('select');
     sel.dataset.dfyPi = 'lang';
-    [['en', 'English only · 纯英文'], ['ru', 'Русский · 纯俄文'],
-     ['en-ru', 'English + Русский · 英俄双语'], ['zh-en', '中文 + English · 中英双语'],
-     ['zh-ru', '中文 + Русский · 中俄双语']].forEach(([v, t]) => {
+    sel.title = '生成语言（PDF/打印/摘要，自动记住）';
+    PI_LANG_OPTIONS.forEach(([v, t, s]) => {
       const o = document.createElement('option');
-      o.value = v; o.textContent = t; sel.appendChild(o);
+      o.value = v; o.textContent = short ? s : t; sel.appendChild(o);
     });
     sel.value = 'en-ru';
     sel.onchange = async () => {
+      // 顶部选择与「生成 PI PDF」旁的快捷选择双向同步
+      document.querySelectorAll('#dfy-pi [data-dfy-pi="lang"]').forEach((el) => { el.value = sel.value; });
       updatePiSummaryBtn();
       await ensurePiData();
       dfyPiSettings.lang = sel.value;
       dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
     };
-    lab.appendChild(sel);
+    return sel;
+  }
+  function piLangField() {
+    const lab = document.createElement('label');
+    lab.className = 'dfy-pi-wide';
+    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印/摘要，自动记住）'));
+    lab.appendChild(piLangSelect(false));
+    return lab;
+  }
+  // v5.0.0：「生成 PI PDF」按钮旁的生成语言快捷选择，不用滚回表单顶部
+  function piLangQuick() {
+    const lab = document.createElement('label');
+    lab.className = 'dfy-pi-lang-quick';
+    lab.appendChild(document.createTextNode('生成语言'));
+    lab.appendChild(piLangSelect(true));
     return lab;
   }
   function updatePiSummaryBtn() {
@@ -4071,6 +4096,7 @@
           showToast(bar, 'PI PDF 已下载，记得在 WhatsApp 里发给客户');
         } catch (e) { showToast(bar, 'PDF 生成失败，试试「打印/另存」'); }
       }),
+      piLangQuick(),
       mkAct('打印/另存 PDF', 'dfy-pi-ghost', async () => {
         const d = collectPi();
         if (!validatePi(bar, d)) return;
