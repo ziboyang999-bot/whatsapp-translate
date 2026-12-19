@@ -1,5 +1,5 @@
 // WhatsApp 翻译助手 v5.0.2（大肥鱼）
-// v5.0.2：彻底关自动查更新（只手动点才查）；按钮永不自动显示「更新 vX」，
+// v5.0.2：自动查更新一周一次（手动随时可查）；按钮永不自动显示「更新 vX」，
 // 孤儿旧脚本重绘更新提示会被守卫立刻改回「检查更新」，更新提示循环绝迹。
 // v5.0.1：根治更新提示循环——扩展重载后旧 content 成孤儿脚本，其定时扫描会
 // 重建/重绘旧工具栏的「更新 vX」按钮。加 DOM 代际令牌：新版注入写代际，
@@ -4264,7 +4264,7 @@
     } else {
       btn.classList.remove('dfy-checking', 'dfy-has-new');
       setUpdateBtnLabel(btn, '检查更新');
-      btn.title = '点一下检查新版，有新版直接更新（只点一遍）；不自动检查';
+      btn.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一周一次';
     }
   }
   let dfyCheckPromise = null;
@@ -4317,8 +4317,12 @@
   }
   async function checkForUpdate(manual) {
     if (!dfyAlive()) return null;
-    if (!manual) return null; // v5.0.2：彻底不自动查，只手动点才查
-    try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
+    // v5.0.2：自动查一周最多一次，手动点随时可查
+    try {
+      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
+      if (!manual && Date.now() - last < 7 * 24 * 60 * 60 * 1000) return null;
+      localStorage.setItem('dfyLastUpdateCheck', String(Date.now()));
+    } catch (e) {}
     const bar = document.getElementById('dfy-toolbar');
     if (manual && bar) {
       showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
@@ -4332,6 +4336,7 @@
     catch (e) { r = { error: classifyHelperError(e) }; }
     dfyChecking = false; paintUpdateBtn();
     if (manual) toastCheckResult(bar, r);
+    else if (r && r.hasNew && bar) showToast(bar, '翻译助手有新版 v' + r.latest + '，点「检查更新」即可更新', 9000);
     return r;
   }
   // v4.5.1：不再弹单独进度卡，进度只显示在工具栏更新按钮里
@@ -4851,7 +4856,7 @@
     btnUpdate.type = 'button';
     btnUpdate.className = 'dfy-update-btn';
     btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">检查更新</span>';
-    btnUpdate.title = '点一下检查新版，有新版直接更新（只点一遍）；不自动检查';
+    btnUpdate.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一周一次';
     btnUpdate.onclick = async () => {
       // v4.9.8 只点一遍：已知有新版直接装；不知道就先查，查到新版
       // 在同一次点击里直接装，不再等按钮变成「更新 vX」点第二遍
@@ -5020,7 +5025,18 @@
   dfyOnDispose(() => clearInterval(dfyScanTimer));
   dfyOnDispose(() => { if (timer) clearTimeout(timer); });
   scan();
-  // v5.0.2：不自动查更新，只手动点「检查更新」才查。
+  // v5.0.2：自动查更新一周一次，手动点「检查更新」随时可查。
+  const dfyWeeklyCheck = () => {
+    let delay = 1500;
+    try {
+      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
+      delay = Math.max(1500, last + 7 * 24 * 60 * 60 * 1000 - Date.now());
+    } catch (e) {}
+    const t = setTimeout(() => { checkForUpdate(false); dfyWeeklyCheck(); },
+      Math.min(delay, 2147483647));
+    dfyOnDispose(() => clearTimeout(t));
+  };
+  dfyWeeklyCheck();
   // v5.0.2 孤儿守卫：旧版残留脚本若把按钮重绘成「更新 vX」或重建旧工具栏，
   // 立刻改回「检查更新」/拆掉重建，更新提示永不循环出现。
   const dfyGuardTimer = setInterval(() => {
