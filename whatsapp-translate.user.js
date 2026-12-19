@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.1.0
+// @version      5.1.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,10 @@
 
 
 
-// WhatsApp 翻译助手 v5.1.0（大肥鱼）
+// WhatsApp 翻译助手 v5.1.1（大肥鱼）
+// v5.1.1：去掉 PI 表单顶部重复的生成语言选择（只留底部生成按钮旁一处，
+// 自动记住不变）；底部精简为两行紧凑布局——生成 PI PDF+生成语言 /
+// 打印/另存+摘要填入+摘要语言+保存草稿，按钮文案缩短、间距收紧。
 // v5.1.0：PI 合同章+卖家签字可填字段——表单里上传合同章图片（自动去白底/
 // 裁边/压缩），签字可上传图片或手写签名板绘制，上传一次本地记住，生成
 // PDF/打印时签字落在卖家签字线上、合同章微倾斜压线盖章；各自可开关、
@@ -108,7 +111,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.1.0';
+  const DFY_VERSION = '5.1.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -782,10 +785,11 @@
   }
   .dfy-sig-pad-row button.dfy-sig-use{ background:#f5f5f7; color:#141416; border-color:transparent; }
   .dfy-sig-pad[data-dfy-theme="light"] .dfy-sig-pad-row button.dfy-sig-use{ background:#1c1c1f; color:#fff; }
+  /* v5.1.1 底部精简两行：生成+生成语言 / 打印+摘要+摘要语言+保存 */
   #dfy-pi .dfy-pi-actions{
-    display:grid; gap:7px; padding:11px 14px 13px; flex:none;
-    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-    grid-template-areas:"primary lang" "print save" "summary summaryLang";
+    display:grid; gap:6px; padding:9px 12px 11px; flex:none;
+    grid-template-columns:minmax(0,.8fr) minmax(0,1.05fr) minmax(0,1.35fr) minmax(0,.85fr);
+    grid-template-areas:"primary primary lang lang" "print summary summaryLang save";
     border-top:1px solid var(--dfy-p-line);
   }
   #dfy-pi .dfy-pi-primary{ grid-area:primary; }
@@ -795,8 +799,9 @@
   #dfy-pi .dfy-pi-summary-lang{ grid-area:summaryLang; }
   #dfy-pi .dfy-pi-save-draft{ grid-area:save; }
   #dfy-pi .dfy-pi-actions button{
-    appearance:none; padding:8px 14px; border-radius:999px;
-    font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
+    appearance:none; padding:6px 8px; border-radius:999px; min-width:0;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    font-size:11.5px; font-weight:600; cursor:pointer; font-family:inherit;
     transition:opacity .18s ease, background .18s ease, transform .12s ease;
   }
   #dfy-pi .dfy-pi-actions button:active{ transform:scale(.97); }
@@ -809,10 +814,10 @@
   }
   #dfy-pi .dfy-pi-ghost:hover{ background:var(--dfy-p-item-hover); }
   #dfy-pi .dfy-pi-lang-quick,#dfy-pi .dfy-pi-summary-lang{
-    display:flex; flex-direction:row; align-items:center; gap:7px; min-width:0;
-    padding:3px 4px 3px 12px; border:1px solid var(--dfy-p-line); border-radius:999px;
+    display:flex; flex-direction:row; align-items:center; gap:4px; min-width:0;
+    padding:2px 3px 2px 9px; border:1px solid var(--dfy-p-line); border-radius:999px;
     background:var(--dfy-p-input);
-    font-size:12px; font-weight:600; color:var(--dfy-p-text); white-space:nowrap;
+    font-size:11.5px; font-weight:600; color:var(--dfy-p-text); white-space:nowrap;
   }
   #dfy-pi .dfy-pi-lang-quick select,#dfy-pi .dfy-pi-summary-lang select{
     flex:1; width:auto; min-width:0; padding:5px 24px 5px 10px; border-radius:999px;
@@ -821,7 +826,6 @@
   }
   /* v5.0.4 PI 生成语言自定义下拉：原生 select 选项在深色下白底白字看不见，改深色菜单 */
   #dfy-pi .dfy-pi-lang-dd{ position:relative; flex:1; min-width:0; width:100%; pointer-events:auto; }
-  #dfy-pi .dfy-pi-lang-field{ display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--dfy-p-sub); }
   #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-dd,#dfy-pi .dfy-pi-summary-lang .dfy-pi-lang-dd{ width:auto; }
   #dfy-pi .dfy-pi-lang-trigger{
     appearance:none; box-sizing:border-box; width:100%; display:flex; align-items:center; gap:6px;
@@ -835,8 +839,8 @@
   #dfy-pi .dfy-pi-lang-trigger .dfy-pi-lang-caret{ flex:none; font-size:9px; opacity:.65; transition:transform .2s ease; }
   #dfy-pi .dfy-pi-lang-dd.dfy-open .dfy-pi-lang-caret{ transform:rotate(180deg); }
   #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-trigger,#dfy-pi .dfy-pi-summary-lang .dfy-pi-lang-trigger{
-    padding:5px 10px; border:none; border-radius:999px; background:transparent;
-    font-size:12px; font-weight:600;
+    padding:4px 7px; border:none; border-radius:999px; background:transparent;
+    font-size:11.5px; font-weight:600;
   }
   /* v5.0.6 菜单挂 body 顶层：面板 overflow:hidden+backdrop-filter 会裁掉面板内的 fixed 菜单 */
   .dfy-pi-lang-menu{
@@ -863,7 +867,7 @@
   .dfy-pi-lang-menu[data-dfy-theme="light"] .dfy-pi-lang-opt.dfy-active{ background:#1c1c1f; color:#ffffff; }
   .dfy-pi-lang-menu .dfy-pi-lang-opt .dfy-pi-lang-check{ flex:none; width:14px; text-align:center; font-size:11px; }
   .dfy-pi-lang-menu .dfy-pi-lang-opt{ font-weight:400; }
-  #dfy-pi .dfy-pi-actions .dfy-pi-lang-trigger{ padding:5px 10px; }
+  #dfy-pi .dfy-pi-actions .dfy-pi-lang-trigger{ padding:4px 7px; }
   #dfy-pi .dfy-pi-history{ display:none; overflow-y:auto; padding:2px 14px 13px; }
   #dfy-pi.dfy-pi-hist .dfy-pi-scroll,#dfy-pi.dfy-pi-hist .dfy-pi-actions{ display:none; }
   #dfy-pi.dfy-pi-hist .dfy-pi-history{ display:block; }
@@ -884,7 +888,8 @@
     transition:background .18s ease, color .18s ease;
   }
   #dfy-pi .dfy-pi-hitem button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
-  @media (max-width:560px){ #dfy-pi .dfy-pi-actions{ grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"primary lang" "print save" "summary summaryLang"; }
+  @media (max-width:560px){ #dfy-pi .dfy-pi-actions{ gap:5px; padding:8px 10px 10px; grid-template-columns:minmax(0,.75fr) minmax(0,1fr) minmax(0,1.4fr) minmax(0,.85fr); grid-template-areas:"primary primary lang lang" "print summary summaryLang save"; }
+    #dfy-pi .dfy-pi-actions button,#dfy-pi .dfy-pi-lang-quick,#dfy-pi .dfy-pi-summary-lang{ font-size:11px; }
     #dfy-pi .dfy-pi-grid{ grid-template-columns:1fr; }
     #dfy-pi .dfy-pi-item{ grid-template-columns:1fr 1fr 26px; } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -3570,7 +3575,7 @@
       o.onclick = async (ev) => {
         ev.preventDefault(); ev.stopPropagation();
         value = v; paint(); close();
-        // 同类选择器双向同步（PDF 生成语言顶部/底部；摘要语言独立）
+        // 同类选择器双向同步（生成语言只留底部一处；摘要语言独立）
         document.querySelectorAll('#dfy-pi [data-dfy-pi="' + wrap.dataset.dfyPi + '"]')
           .forEach((el) => { el.value = value; });
         updatePiSummaryBtn();
@@ -3629,13 +3634,6 @@
     paint();
     return wrap;
   }
-  function piLangField() {
-    const lab = document.createElement('div');
-    lab.className = 'dfy-pi-lang-field dfy-pi-wide';
-    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印，自动记住）'));
-    lab.appendChild(piLangSelect(false));
-    return lab;
-  }
   // v5.0.0：「生成 PI PDF」按钮旁的生成语言快捷选择，不用滚回表单顶部
   function piLangQuick() {
     const lab = document.createElement('div');
@@ -3660,7 +3658,8 @@
     const btn = panel.querySelector('.dfy-pi-summary-btn');
     if (!btn || (!sel && !langSel)) return;
     const lang = piSummaryLang({ summaryLang: sel && sel.value, lang: langSel && langSel.value });
-    btn.textContent = (PI_LANG_NAMES[lang] || '俄文') + '摘要填入输入框';
+    btn.textContent = '摘要填入';
+    btn.title = (PI_LANG_NAMES[lang] || '俄文') + '摘要填入输入框（检查后点发送，不自动发）';
   }
   function resizeImageFile(file) {
     // 产品图压缩到最长边 700px JPEG 再存，避免 chrome.storage 配额爆掉
@@ -4670,9 +4669,8 @@
       '<span>运费 <b class="dfy-pi-freight-v">USD 0.00</b></span>' +
       '<span>总价 <b class="dfy-pi-total-v">USD 0.00</b></span>';
     scroll.append(
-      sec('单号、日期与生成语言'),
-      grid(piField('PI 编号（自动生成，可改）', 'piNo'), piField('日期', 'date', { type: 'date' }),
-        piLangField()),
+      sec('单号与日期'),
+      grid(piField('PI 编号（自动生成，可改）', 'piNo'), piField('日期', 'date', { type: 'date' })),
       sec('卖家 Seller（填一次自动记住）'),
       grid(piField('公司名', 'sellerCompany', { wide: true, placeholder: 'Your Company Co., Ltd.' }),
         piField('电话 Phone', 'sellerPhone', { type: 'tel', placeholder: '+86 ...' }),
@@ -4718,7 +4716,7 @@
         } catch (e) { showToast(bar, 'PDF 生成失败，试试「打印/另存」'); }
       }),
       piLangQuick(),
-      mkAct('打印/另存 PDF', 'dfy-pi-ghost dfy-pi-print', async () => {
+      mkAct('打印/另存', 'dfy-pi-ghost dfy-pi-print', async () => {
         const d = collectPi();
         if (!validatePi(bar, d)) return;
         const w = window.open('', '_blank');
@@ -4728,7 +4726,7 @@
         await savePi(bar, d, true);
         setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* ignore */ } }, 350);
       }),
-      mkAct('俄文摘要填入输入框', 'dfy-pi-ghost dfy-pi-summary-btn', async () => {
+      mkAct('摘要填入', 'dfy-pi-ghost dfy-pi-summary-btn', async () => {
         const d = collectPi();
         if (!validatePi(bar, d)) return;
         const el = getComposer();
