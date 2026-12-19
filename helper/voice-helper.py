@@ -13,7 +13,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
-VERSION = "4.0.1"
+VERSION = "4.1.0"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
