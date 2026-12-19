@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.8.1
+// @version      4.8.2
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.8.1（大肥鱼）
+// WhatsApp 翻译助手 v4.8.2（大肥鱼）
+// v4.8.2：华为沉浸光感加回——均匀宽幅环境光晕（左右对称冷/暖双光源+中央柔光、
+// 大 blur 无热点不跟随指针、无彩虹）+ 工具栏外发光；面板实色不变。
 // v4.8.1：实时折射保留但零彩虹——单通道位移（无 RGB 分通道）、低强度 scale≈2.4
 // （最大采样偏移≈1.2px）+ 磨砂 blur 柔化 + 低饱和；绿色气泡背景模拟验证无色边。
 // v4.8.0：干净高级磨砂玻璃（适度 blur+saturate、中性 tint、顶部镜面边、柔和阴影、
@@ -57,7 +59,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.8.1';
+  const DFY_VERSION = '4.8.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1247,6 +1249,50 @@
     border:1px solid rgba(0,0,0,.14) !important;
   }
   #dfy-toast{ background:rgba(26,26,30,.97) !important; color:#ffffff !important; }
+
+  /* ===== v4.8.2 华为沉浸光感加回：均匀宽幅环境光晕 =====
+     光从工具栏向外溢出：左右对称双光源（冷蓝灰/暖白，极低饱和）+ 中央柔光，
+     大范围 blur 抹平，无单点热点、不跟随指针、无彩虹；缓慢呼吸。
+     面板保持实色（上方规则不变），折射仍只作用于工具栏。 */
+  #dfy-toolbar{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.42),
+      inset 0 -1px 0 rgba(0,0,0,.20),
+      0 14px 36px rgba(0,0,0,.30),
+      0 3px 10px rgba(0,0,0,.18),
+      0 0 34px rgba(186,208,242,.26),
+      0 0 78px rgba(255,232,202,.13) !important;
+  }
+  #dfy-toolbar::before{
+    content:"" !important; position:absolute !important; z-index:-1 !important;
+    inset:-36px -30px !important; border-radius:999px !important;
+    filter:blur(26px) !important; pointer-events:none !important;
+    opacity:.92 !important;
+    background:
+      radial-gradient(58% 165% at 26% 50%, rgba(196,218,252,.34), rgba(196,218,252,0) 72%),
+      radial-gradient(58% 165% at 74% 50%, rgba(255,234,208,.30), rgba(255,234,208,0) 72%),
+      radial-gradient(72% 150% at 50% 50%, rgba(238,243,250,.22), rgba(238,243,250,0) 76%) !important;
+    animation:dfyHalo 7s ease-in-out infinite alternate !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 -1px 0 rgba(0,0,0,.06),
+      0 14px 36px rgba(31,38,52,.16),
+      0 3px 10px rgba(31,38,52,.10),
+      0 0 34px rgba(170,198,242,.38),
+      0 0 78px rgba(255,226,188,.22) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]::before{
+    background:
+      radial-gradient(58% 165% at 26% 50%, rgba(186,212,252,.46), rgba(186,212,252,0) 72%),
+      radial-gradient(58% 165% at 74% 50%, rgba(255,228,196,.42), rgba(255,228,196,0) 72%),
+      radial-gradient(72% 150% at 50% 50%, rgba(255,255,255,.34), rgba(255,255,255,0) 76%) !important;
+  }
+  @media (prefers-reduced-motion: reduce){
+    #dfy-toolbar::before{ animation:none !important; }
+  }
+
 
 `;
   function ensureStyle() {
