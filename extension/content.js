@@ -1,5 +1,5 @@
 // WhatsApp 翻译助手 v4.1.0（大肥鱼）
-// v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光，黑白灰、无绿色渐变），功能不变。
+// v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针），黑白灰无绿色渐变，功能不变。
 // v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
 // v4.0.0：UI 改 Apple 液态玻璃风（毛玻璃模糊/高光边缘/折射渐变/弹性动画，深浅主题），功能不变。
 // v3.9.1：自动更新改走 jsDelivr 镜像（raw.githubusercontent 在国内 SSL 超时），旧 raw 配置自动迁移+双路回退。
@@ -173,6 +173,33 @@
   #dfy-toolbar .dfy-update-btn:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-update-btn:disabled{ opacity:.5; cursor:default; transform:none; }
   #dfy-toolbar .dfy-update-btn.dfy-show{ display:inline-flex; }
+  /* 苹果玻璃放大镜：透镜鼓起（JS 按指针距离缩放）+ 镜面高光跟随指针 + 弹簧回弹 */
+  #dfy-toolbar > button, #dfy-toolbar .dfy-seg button{
+    position:relative; overflow:hidden; transform-origin:center 60%;
+    transition:transform .38s cubic-bezier(.34,1.56,.64,1),
+      background .18s ease, color .18s ease, opacity .18s ease, box-shadow .25s ease;
+  }
+  #dfy-toolbar > button::after, #dfy-toolbar .dfy-seg button::after{
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:radial-gradient(64px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.50), rgba(255,255,255,.14) 42%, rgba(255,255,255,0) 68%);
+    opacity:0; transition:opacity .22s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] > button::after,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-seg button::after{
+    background:radial-gradient(64px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.85), rgba(255,255,255,.25) 42%, rgba(255,255,255,0) 68%);
+  }
+  #dfy-toolbar > button:hover::after, #dfy-toolbar .dfy-seg button:hover::after{ opacity:1; }
+  #dfy-toolbar > button:hover, #dfy-toolbar .dfy-seg button:hover{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(190,205,245,.18),
+      0 6px 18px rgba(0,0,0,.20), 0 0 20px rgba(190,205,245,.32);
+    z-index:2;
+  }
+  #dfy-toolbar > button:active, #dfy-toolbar .dfy-seg button:active{
+    transform:scale(.93) !important;
+    transition:transform .16s cubic-bezier(.34,1.56,.64,1);
+  }
   /* ---------- toast ---------- */
   #dfy-toast{
     position:fixed; z-index:10000; max-width:min(92vw,420px); box-sizing:border-box;
@@ -2921,6 +2948,41 @@
   }
 
 
+  // 苹果玻璃放大镜：指针越靠近按钮中心，按钮鼓得越大（透镜感），邻居轻微跟随；
+  // 镜面高光位置经 CSS 变量跟随指针。纯 transform，不引起布局跳动。
+  function attachLens(bar) {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let raf = 0;
+    const clear = () => {
+      bar.querySelectorAll('button').forEach((b) => {
+        b.style.transform = '';
+        b.style.removeProperty('--dfy-mx');
+        b.style.removeProperty('--dfy-my');
+      });
+    };
+    bar.addEventListener('pointermove', (e) => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        bar.querySelectorAll('button').forEach((b) => {
+          if (b.offsetParent === null && getComputedStyle(b).display === 'none') return;
+          const r = b.getBoundingClientRect();
+          if (!r.width) return;
+          const dx = e.clientX - (r.left + r.width / 2);
+          const dy = e.clientY - (r.top + r.height / 2);
+          const fall = Math.exp(-((dx / 58) ** 2) - ((dy / 42) ** 2));
+          const scale = 1 + 0.15 * fall;
+          b.style.transform = 'translateY(' + (-3.5 * fall).toFixed(2) + 'px) scale(' + scale.toFixed(3) + ')';
+          if (Math.abs(dx) <= r.width / 2 && Math.abs(dy) <= r.height / 2 + 6) {
+            b.style.setProperty('--dfy-mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+            b.style.setProperty('--dfy-my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+          }
+        });
+      });
+    });
+    bar.addEventListener('pointerleave', clear);
+  }
+
   function ensureToolbar() {
     const composer = getComposer();
     let bar = document.getElementById('dfy-toolbar');
@@ -3043,6 +3105,7 @@
     };
     bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnMin);
     paint();
+    attachLens(bar);
     document.body.appendChild(bar);
     positionToolbar(bar);
     paintUpdateBtn();
