@@ -4634,10 +4634,7 @@
   dfyOnDispose(() => clearInterval(dfyScanTimer));
   dfyOnDispose(() => { if (timer) clearTimeout(timer); });
   scan();
-  const dfyCheckKick = setTimeout(() => checkForUpdate(false), 1500); // 打开页面即查（多线路取最高版）
-  dfyOnDispose(() => clearTimeout(dfyCheckKick));
-  const dfyCheckTimer = setInterval(() => checkForUpdate(false), 5 * 60 * 1000); // 每5分钟查一次
-  dfyOnDispose(() => clearInterval(dfyCheckTimer));
+  // v4.9.2：不自动查更新（打开页面/定时都不查），只在手动点「检查更新」时查。
   // teardown：更新重注入新版前由新版调用，停掉本版一切后台活动并删 UI（译文块保留给新版接管）
   window.__dfyWaTranslateCleanup = () => {
     dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
