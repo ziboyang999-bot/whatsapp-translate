@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.5.0
+// @version      4.5.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,8 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.5.0（大肥鱼）
+// WhatsApp 翻译助手 v4.5.1（大肥鱼）
+// v4.5.1：去掉单独的更新进度卡，进度只显示在工具栏更新按钮里（更新中 x% + 按钮内填充条），失败只弹 toast。
 // v4.5.0：发文语种改下拉选择（俄/英/乌兹别克/哈萨克/吉尔吉斯/塔吉克/土耳其/阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德/中文，选择记住）；
 // 更新后免刷新 WhatsApp——扩展重载后后台自动把新版 content/page-hook 重注入已打开的 WhatsApp 标签页，旧版先 teardown 清理，工具栏原地换新。
 // v4.4.0：实时玻璃折射——SVG feTurbulence+feDisplacementMap 做 backdrop 边缘折射（位移图按圆角矩形
@@ -46,7 +47,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.5.0';
+  const DFY_VERSION = '4.5.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -71,7 +72,7 @@
   }
   /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
   @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
-  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress{
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast{
     -webkit-backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
     backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
   }
@@ -257,6 +258,20 @@
   #dfy-toolbar .dfy-update-btn:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-update-btn:disabled{ opacity:.5; cursor:default; transform:none; }
   #dfy-toolbar .dfy-update-btn.dfy-show{ display:inline-flex; }
+  /* v4.5.1 更新进度只在按钮里：橙色填充条从左往右涨，文字居上层 */
+  #dfy-toolbar .dfy-update-btn{ position:relative; overflow:hidden; isolation:isolate; }
+  #dfy-toolbar .dfy-update-btn::before{ position:relative; z-index:1; }
+  #dfy-toolbar .dfy-update-btn .dfy-upd-fillbar{
+    position:absolute; left:0; top:0; bottom:0; width:var(--dfy-upd-pct,0%);
+    background:linear-gradient(90deg, rgba(245,166,35,.55), rgba(245,166,35,.85));
+    border-radius:inherit; pointer-events:none; z-index:0;
+    transition:width .35s ease;
+  }
+  #dfy-toolbar .dfy-update-btn .dfy-upd-label{
+    position:relative; z-index:1; font-variant-numeric:tabular-nums; white-space:nowrap;
+  }
+  #dfy-toolbar .dfy-update-btn.dfy-updating{ opacity:1; cursor:default; }
+  #dfy-toolbar .dfy-update-btn.dfy-updating:disabled{ opacity:1; }
   #dfy-toolbar .dfy-check-btn{
     appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
     border-radius:999px; padding:6px 8px; font-size:11px; font-weight:500;
@@ -400,58 +415,6 @@
   body.dfy-auto-off .dfy-translation{ display:none !important; }
   body.dfy-mine-off .dfy-translation[data-dfy-mine="1"]{ display:none !important; }
   .dfy-voice-out.dfy-compact{ font-size:12px; line-height:1.4; padding:5px 10px; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:999px; }
-  /* ---------- 更新进度卡 ---------- */
-  @keyframes dfyUpdShimmer{ from{ transform:translateX(-100%);} to{ transform:translateX(260%);} }
-  #dfy-update-progress{
-    --dfy-u-text:#f5f5f7; --dfy-u-sub:#a1a1a6;
-    --dfy-u-track:rgba(255,255,255,.14); --dfy-u-fill:#f5f5f7;
-    position:fixed; z-index:10001; box-sizing:border-box; width:min(92vw,360px);
-    padding:14px 16px 13px; border-radius:20px; color:var(--dfy-u-text);
-    font-size:13px; line-height:1.45;
-    background:
-      linear-gradient(160deg, rgba(190,205,245,.14), rgba(255,255,255,0) 45%),
-      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
-      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.90 + .05));
-    border:1px solid rgba(255,255,255,.16);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.30), 0 16px 44px rgba(0,0,0,.32),
-      0 0 54px rgba(175,195,235,.20);
-    animation:dfyGlassIn .25s ease-out;
-  }
-  #dfy-update-progress[data-dfy-theme="light"]{
-    --dfy-u-text:#1d1d1f; --dfy-u-sub:#6e6e73;
-    --dfy-u-track:rgba(0,0,0,.09); --dfy-u-fill:#1d1d1f;
-    background:
-      linear-gradient(160deg, rgba(180,198,240,.20), rgba(255,255,255,0) 45%),
-      rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.90 + .06));
-    border-color:rgba(0,0,0,.09);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 16px 44px rgba(0,0,0,.14),
-      0 0 54px rgba(160,180,225,.26);
-  }
-  #dfy-update-progress .dfy-upd-head{ display:flex; align-items:center; gap:8px; font-weight:600; }
-  #dfy-update-progress .dfy-upd-pct{ margin-left:auto; font-size:18px; font-weight:600; color:var(--dfy-u-text); font-variant-numeric:tabular-nums; }
-  #dfy-update-progress .dfy-upd-msg{ margin-top:5px; color:var(--dfy-u-sub); word-break:break-all; }
-  #dfy-update-progress .dfy-upd-sub{ margin-top:2px; font-size:12px; color:var(--dfy-u-sub); opacity:.8; word-break:break-all; }
-  #dfy-update-progress .dfy-upd-track{
-    margin-top:11px; height:6px; border-radius:999px; overflow:hidden; position:relative;
-    background:var(--dfy-u-track);
-  }
-  #dfy-update-progress .dfy-upd-fill{
-    height:100%; width:0%; border-radius:999px; position:relative; overflow:hidden;
-    background:var(--dfy-u-fill);
-    box-shadow:0 0 10px rgba(190,205,245,.55);
-    transition:width .4s ease;
-  }
-  #dfy-update-progress.dfy-indeterminate .dfy-upd-fill{ width:38% !important; animation:dfyUpdShimmer 1.15s ease-in-out infinite; }
-  #dfy-update-progress.dfy-error .dfy-upd-fill{ background:#d64545; }
-  #dfy-update-progress.dfy-error .dfy-upd-pct{ color:#d64545; }
-  #dfy-update-progress .dfy-upd-close{
-    display:none; margin-top:11px; appearance:none; border:1px solid rgba(127,127,127,.35);
-    background:transparent; color:inherit; padding:6px 16px; border-radius:999px;
-    font-size:12px; font-weight:500; cursor:pointer; font-family:inherit;
-    transition:background .18s ease;
-  }
-  #dfy-update-progress .dfy-upd-close:hover{ background:rgba(127,127,127,.14); }
-  #dfy-update-progress.dfy-error .dfy-upd-close{ display:inline-block; }
   /* ---------- 面板（话术 / PI 共用变量） ---------- */
   #dfy-phrases,#dfy-pi{
     --dfy-p-text:#f5f5f7; --dfy-p-sub:#a1a1a6;
@@ -694,11 +657,9 @@
     #dfy-phrases,#dfy-pi{ background:rgba(28,28,30,.97); }
     #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"]{ background:rgba(250,250,252,.98); }
     #dfy-toast{ background:rgba(28,28,30,.95); }
-    #dfy-update-progress{ background:rgba(28,28,30,.96); }
-    #dfy-update-progress[data-dfy-theme="light"]{ background:rgba(250,250,252,.98); }
   }
   @media (prefers-reduced-motion: reduce) {
-    #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress,.dfy-translation,.dfy-voice-out{ animation:none; }
+    #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,.dfy-translation,.dfy-voice-out{ animation:none; }
     #dfy-toolbar button,#dfy-phrases button,#dfy-pi button{ transition:none; }
     #dfy-toolbar::before{ animation:none; }
   }
@@ -718,7 +679,6 @@
     -webkit-backdrop-filter:url(#dfy-glass-panel) blur(var(--dfy-blur,3px)) saturate(var(--dfy-sat,140%)) brightness(var(--dfy-bright,1.03));
     backdrop-filter:url(#dfy-glass-panel) blur(var(--dfy-blur,3px)) saturate(var(--dfy-sat,140%)) brightness(var(--dfy-bright,1.03));
   }
-  #dfy-update-progress{ -webkit-backdrop-filter:none; backdrop-filter:none; }
   /* 工具栏本体：中性微 tint + 指针镜面光（--dfy-lx/--dfy-ly 由 JS 跟随指针），无噪点无彩色渐变 */
   #dfy-toolbar{
     --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.40), rgba(255,255,255,.20) 48%, rgba(255,255,255,.11));
@@ -3107,6 +3067,7 @@
     try { return chrome.runtime.getManifest().version; } catch (e) { return DFY_VERSION; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
+  let dfyUpdating = false;
   const verNewer = (a, b) => {
     const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0);
     const pb = String(b || '').split('.').map((x) => parseInt(x, 10) || 0);
@@ -3115,12 +3076,29 @@
     }
     return false;
   };
+  function setUpdateBtnLabel(btn, text) {
+    let label = btn.querySelector('.dfy-upd-label');
+    if (!label) {
+      btn.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label"></span>';
+      label = btn.querySelector('.dfy-upd-label');
+    }
+    label.textContent = text;
+  }
+  function setUpdateBtnProgress(btn, percent, text) {
+    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+    btn.style.setProperty('--dfy-upd-pct', pct + '%');
+    btn.classList.add('dfy-show', 'dfy-updating');
+    setUpdateBtnLabel(btn, text || ('更新中 ' + pct + '%'));
+    return pct;
+  }
   function paintUpdateBtn() {
     const btn = document.querySelector('#dfy-toolbar .dfy-update-btn');
-    if (!btn) return;
+    if (!btn || dfyUpdating) return;
+    btn.classList.remove('dfy-updating');
+    btn.style.setProperty('--dfy-upd-pct', '0%');
     if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
-      btn.textContent = '更新 v' + dfyUpdateInfo.latest;
-      btn.title = '有新版 v' + dfyUpdateInfo.latest + (dfyUpdateInfo.notes ? '：' + dfyUpdateInfo.notes : '') + '。点一下自动下载覆盖（旧版会备份）';
+      setUpdateBtnLabel(btn, '更新 v' + dfyUpdateInfo.latest);
+      btn.title = '有新版 v' + dfyUpdateInfo.latest + (dfyUpdateInfo.notes ? '：' + dfyUpdateInfo.notes : '') + '。点一下自动下载覆盖（旧版会备份），进度显示在按钮里';
       btn.classList.add('dfy-show');
     } else {
       btn.classList.remove('dfy-show');
@@ -3192,111 +3170,37 @@
     }
     return r;
   }
-  // 更新进度卡（v4.3.2 重做）：点击同步弹出，绝不先 confirm/await。
-  // 卡片关键样式全部内联且不透明，不受玻璃通透滑杆/页面样式影响；看门狗保证不被页面清掉。
-  let dfyUpdating = false;
-  function showUpdateProgress(bar, latest) {
-    let card = document.getElementById('dfy-update-progress');
-    if (!card) {
-      card = document.createElement('div');
-      card.id = 'dfy-update-progress';
-      card.innerHTML = '<div class="dfy-upd-head"><span class="dfy-upd-title"></span>'
-        + '<span class="dfy-upd-pct">0%</span></div>'
-        + '<div class="dfy-upd-msg">正在准备更新…</div>'
-        + '<div class="dfy-upd-sub">已等 0 秒</div>'
-        + '<div class="dfy-upd-track"><div class="dfy-upd-fill"></div></div>'
-        + '<button type="button" class="dfy-upd-close">知道了</button>';
-      card.querySelector('.dfy-upd-close').onclick = () => card.remove();
-    }
-    const light = bar && bar.dataset.dfyTheme === 'light';
-    card.className = '';
-    card.dataset.dfyTheme = light ? 'light' : 'dark';
-    // 内联强样式：进度卡必须看得见（旧版靠 CSS 变量+玻璃透明度，拉透后几乎隐形）
-    card.style.cssText = 'position:fixed!important;z-index:2147483647!important;display:block!important;'
-      + 'visibility:visible!important;opacity:1!important;pointer-events:auto!important;'
-      + 'box-sizing:border-box;width:min(92vw,380px);padding:16px 18px 15px;border-radius:18px;'
-      + 'font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;'
-      + (light
-        ? 'background:rgba(250,250,252,.98)!important;color:#1d1d1f!important;border:1px solid rgba(0,0,0,.14);box-shadow:0 18px 50px rgba(0,0,0,.28);'
-        : 'background:rgba(28,28,30,.98)!important;color:#f5f5f7!important;border:1px solid rgba(255,255,255,.22);box-shadow:0 18px 50px rgba(0,0,0,.55);');
-    const place = () => {
-      const r = bar && bar.getBoundingClientRect ? bar.getBoundingClientRect() : null;
-      const w = Math.min(window.innerWidth * .92, 380);
-      const left = r && r.width ? Math.max(8, Math.min(r.left, window.innerWidth - w - 8))
-        : Math.max(8, (window.innerWidth - w) / 2);
-      card.style.left = Math.round(left) + 'px';
-      card.style.right = 'auto'; card.style.top = 'auto';
-      card.style.bottom = Math.round(r && r.top ? Math.max(12, window.innerHeight - r.top + 12) : 96) + 'px';
-    };
-    place();
-    if (!card.isConnected) document.body.appendChild(card);
-    card.querySelector('.dfy-upd-title').textContent = '正在更新到 v' + latest;
-    card.querySelector('.dfy-upd-title').style.cssText = 'font-size:15px;font-weight:700;';
-    const pctEl = card.querySelector('.dfy-upd-pct');
-    pctEl.style.cssText = 'margin-left:auto;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;';
-    card.querySelector('.dfy-upd-head').style.cssText = 'display:flex;align-items:center;gap:8px;';
-    card.querySelector('.dfy-upd-msg').style.cssText = 'margin-top:6px;font-size:14px;font-weight:600;word-break:break-all;';
-    card.querySelector('.dfy-upd-sub').style.cssText = 'margin-top:3px;font-size:12px;opacity:.75;word-break:break-all;';
-    const track = card.querySelector('.dfy-upd-track');
-    track.style.cssText = 'margin-top:12px;height:8px;border-radius:999px;overflow:hidden;background:'
-      + (light ? 'rgba(0,0,0,.12)' : 'rgba(255,255,255,.18)') + ';';
-    const fill = card.querySelector('.dfy-upd-fill');
-    fill.style.cssText = 'height:100%;width:0%;border-radius:999px;background:#f5a623;transition:width .35s ease;';
-    const closeBtn = card.querySelector('.dfy-upd-close');
-    closeBtn.style.cssText = 'display:none;margin-top:12px;padding:7px 18px;border-radius:999px;cursor:pointer;'
-      + 'border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;font:inherit;';
-    let lastPct = 0;
-    return {
-      card,
-      ensure() { if (!card.isConnected) document.body.appendChild(card); place(); },
-      set(percent, msg, sub) {
-        // 百分比只进不退，避免轮询/兜底互相打架看起来卡住倒退
-        const pct = Math.max(lastPct, Math.max(0, Math.min(100, Math.round(percent || 0))));
-        lastPct = pct;
-        fill.style.width = pct + '%';
-        pctEl.textContent = pct + '%';
-        if (msg) card.querySelector('.dfy-upd-msg').textContent = msg;
-        card.querySelector('.dfy-upd-sub').textContent = sub || '';
-        return pct;
-      },
-      error(msg, sub) {
-        card.classList.add('dfy-error');
-        card.querySelector('.dfy-upd-title').textContent = '更新失败';
-        pctEl.textContent = '✕'; pctEl.style.color = '#ff6b6b';
-        fill.style.background = '#d64545';
-        card.querySelector('.dfy-upd-msg').textContent = msg;
-        card.querySelector('.dfy-upd-sub').textContent = sub || '旧版没动，可以照常使用；也可以双击 helper/更新扩展.bat 再试。';
-        closeBtn.style.display = 'inline-block';
-        this.ensure();
-      },
-      remove() { card.remove(); },
-    };
-  }
+  // v4.5.1：不再弹单独进度卡，进度只显示在工具栏更新按钮里
+  // （更新中 x% + 按钮内橙色填充条）；失败只弹 toast，旧版不动。
   async function applyUpdateFromToolbar(bar, btn) {
     if (dfyUpdating) return;
     dfyUpdating = true;
-    const latest = (dfyUpdateInfo && dfyUpdateInfo.latest) || '新版';
-    // 第一件事：同步弹进度卡（不 confirm、不 await），点下去立刻看得见
-    let ui;
-    try { ui = showUpdateProgress(bar, latest); }
-    catch (e) { dfyUpdating = false; try { showToast(bar, '更新进度卡打开失败：' + classifyHelperError(e), 9000); } catch (_) {} return; }
-    btn.disabled = true; btn.textContent = '更新中 0%';
-    ui.set(1, '正在连接语音助手…', '已等 0 秒');
+    // 点下去立刻在按钮里显示进度（不 confirm、不 await）
+    btn.disabled = true;
+    let lastPct = 0;
+    const setPct = (percent, text) => {
+      lastPct = Math.max(lastPct, Math.max(0, Math.min(100, Math.round(percent || 0))));
+      return setUpdateBtnProgress(btn, lastPct, text);
+    };
+    setPct(1, '更新中 1%');
     const t0 = Date.now();
-    let helperPct = 0, helperMsg = '', helperSub = '', finished = false;
+    let helperPct = 0, finished = false;
     // 本地兜底进度：旧助手没 /update/status、或线路慢，也每秒动起来（封顶 90%，完成才 100%）
     const tick = () => {
       if (finished) return;
       const waited = Math.round((Date.now() - t0) / 1000);
       const local = Math.min(90, 3 + waited * 3);
-      const pct = ui.set(Math.max(helperPct, local),
-        helperMsg || (waited < 3 ? '正在连接语音助手…' : '正在下载更新文件…'),
-        (helperSub ? helperSub + ' · ' : '') + '已等 ' + waited + ' 秒');
-      btn.textContent = '更新中 ' + pct + '%';
-      ui.ensure();
+      const pct = setPct(Math.max(helperPct, local));
+      btn.title = '正在更新…已等 ' + waited + ' 秒（' + pct + '%）';
     };
     const ticker = setInterval(tick, 500);
     tick();
+    const fail = (msg) => {
+      btn.disabled = false;
+      dfyUpdating = false;
+      paintUpdateBtn();
+      showToast(bar, '更新失败：' + msg + '。旧版没动，可以照常使用；也可以双击 helper/更新扩展.bat 再试。', 10000);
+    };
     try {
       const applyPromise = helperRequest('update-apply')
         .then((r) => ({ ok: true, r }), (e) => ({ ok: false, e }));
@@ -3312,9 +3216,9 @@
           const pr = (st && st.progress) || null;
           if (pr && pr.phase && pr.phase !== 'idle') {
             helperPct = Math.max(helperPct, pr.percent || 0);
-            helperMsg = pr.message || helperMsg;
-            helperSub = [pr.total ? ('文件 ' + (pr.done || 0) + '/' + pr.total) : '', pr.current || '']
+            const detail = [pr.message || '', pr.total ? ('文件 ' + (pr.done || 0) + '/' + pr.total) : '']
               .filter(Boolean).join(' · ');
+            if (detail) btn.title = detail;
           }
         } catch (e) { /* 旧助手无进度接口：本地兜底继续走 */ }
         tick();
@@ -3322,15 +3226,15 @@
       finished = true; clearInterval(ticker);
       if (outcome.ok && outcome.r && outcome.r.updated) {
         const r = outcome.r;
-        btn.textContent = '更新完成 100%';
+        setPct(100, '更新完成 100%');
         const note = r.helper_restarting
           ? '语音助手正在自动重启到新版，稍等几秒；工具栏会自动原地换成新版，不用刷新 WhatsApp'
           : r.helper_updated
           ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
           : '扩展即将自动重载，工具栏原地换成新版，不用刷新 WhatsApp';
+        btn.title = note;
         if (r.helper_updated) {
           for (let i = 0; i < 20; i++) {
-            ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note); ui.ensure();
             try {
               const h = await helperRequest('health');
               if (h && String(h.version) === String(r.to)) break;
@@ -3339,28 +3243,28 @@
           }
         }
         for (let n = 3; n >= 1; n--) {
-          ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版…', note); ui.ensure();
+          setPct(100, '更新完成 100%');
+          btn.title = '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版。' + note;
           await new Promise((res) => setTimeout(res, 1000));
         }
         try { sessionStorage.setItem('dfyJustUpdated', String(r.to)); } catch (e) { /* ignore */ }
-        ui.set(100, '正在原地切换到 v' + r.to + '…', '不用刷新 WhatsApp，工具栏马上换新'); ui.ensure();
+        setPct(100, '切换新版中…');
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
           try { await chrome.runtime.sendMessage({ type: 'dfy-reload', version: String(r.to) }); } catch (e) { /* 重载中 */ }
         } else location.reload();
+        dfyUpdating = false;
       } else if (outcome.ok) {
-        ui.set(100, (outcome.r && outcome.r.message) || '已经是最新版', '');
-        btn.disabled = false; paintUpdateBtn();
-        setTimeout(() => ui.remove(), 3000);
+        setPct(100, '更新完成 100%');
+        btn.disabled = false;
+        dfyUpdating = false;
+        paintUpdateBtn();
+        showToast(bar, (outcome.r && outcome.r.message) || '已经是最新版', 7000);
       } else {
-        btn.disabled = false; paintUpdateBtn();
-        ui.error(classifyHelperError(outcome.e));
+        fail(classifyHelperError(outcome.e));
       }
     } catch (e) {
       finished = true; clearInterval(ticker);
-      btn.disabled = false; paintUpdateBtn();
-      ui.error(classifyHelperError(e));
-    } finally {
-      dfyUpdating = false;
+      fail(classifyHelperError(e));
     }
   }
 
@@ -3705,7 +3609,7 @@
     const btnUpdate = document.createElement('button');
     btnUpdate.type = 'button';
     btnUpdate.className = 'dfy-update-btn';
-    btnUpdate.textContent = '更新';
+    btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">更新</span>';
     btnUpdate.onclick = () => applyUpdateFromToolbar(bar, btnUpdate);
     const btnCheck = document.createElement('button');
     btnCheck.type = 'button';
