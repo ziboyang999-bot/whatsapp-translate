@@ -12,9 +12,9 @@ from datetime import datetime
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "4.6.0"
+VERSION = "4.6.1"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -353,8 +353,15 @@ def _mirror_url(url):
         return "https://raw.githubusercontent.com/%s/%s/%s/%s" % m.groups()
     return ""
 
-_JSDELIVR_HOSTS = ("gcore.jsdelivr.net", "testingcf.jsdelivr.net",
-                   "fastly.jsdelivr.net", "cdn.jsdelivr.net")
+_JSDELIVR_HOSTS = ("cdn.jsdelivr.net", "gcore.jsdelivr.net",
+                   "testingcf.jsdelivr.net", "fastly.jsdelivr.net")
+# v4.6.1：jsDelivr @main 分支->commit 映射各节点可停旧版数小时（purge 还限流），
+# 只靠它查不到新版。加新鲜分支镜像（实测发版后立刻是最新）+ 唯一清单名探测。
+_FRESH_MIRRORS = (
+    "https://raw.githack.com/{o}/{r}/{ref}/{path}",
+    "https://cdn.statically.io/gh/{o}/{r}/{ref}/{path}",
+    "https://gh-proxy.com/https://raw.githubusercontent.com/{o}/{r}/{ref}/{path}",
+)
 
 def _url_candidates(url):
     """下载候选：多个 jsDelivr 边缘节点 + raw 兜底。
@@ -369,24 +376,58 @@ def _url_candidates(url):
         owner, repo, ref, path = m.groups()
         for host in _JSDELIVR_HOSTS:
             out.append(f"https://{host}/gh/{owner}/{repo}@{ref}/{path}")
+        for tpl in _FRESH_MIRRORS:
+            out.append(tpl.format(o=owner, r=repo, ref=ref, path=path))
         out.append(f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{path}")
     for u in (url, _mirror_url(url)):
         if u and u not in out:
             out.append(u)
     return out
 
-def _manifest_candidates(url):
-    """清单候选：update.json 与 version.json 两名 × 多 CDN 节点 + raw，去重保序。"""
+def _next_versions(cur):
+    """当前版之后可能发布的版本号（唯一清单名探测用）：补丁+1..+3、小版+1、大版+1。"""
+    t = list(_ver_tuple(cur)) + [0, 0, 0]
+    a, b, c = t[0], t[1], t[2]
+    return [(a, b, c + i) for i in (1, 2, 3)] + [(a, b + 1, 0), (a + 1, 0, 0)]
+
+def _manifest_candidates(url, cur=None):
+    """清单候选（多路并行、取最高版本）：
+    1) 新鲜分支镜像 update.json/version.json（githack/statically/gh-proxy/raw，发版即最新）；
+    2) 唯一清单名 update-<版本号数字>.json 探测下一版（新文件名无旧缓存）；
+    3) release-<数字> 分支上的 update.json（新分支名无旧映射缓存）；
+    4) jsDelivr 四节点 @main（可能停旧版，只作兜底）。"""
     out = []
-    bases = [url]
-    if url.endswith("/update.json"):
-        bases.append(url[:-len("update.json")] + "version.json")
-    elif url.endswith("/version.json"):
-        bases.insert(0, url[:-len("version.json")] + "update.json")
-    for b in bases:
-        for u in _url_candidates(b):
-            if u not in out:
-                out.append(u)
+    def add(u):
+        if u and u not in out:
+            out.append(u)
+    m = re.match(r"https://(?:cdn|gcore|testingcf|fastly)\.jsdelivr\.net/gh/([^/]+)/([^@/]+)@([^/]+)/(.+)$", url or "")
+    if not m:
+        m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url or "")
+    if not m:
+        for u in _url_candidates(url):
+            add(u)
+        return out
+    owner, repo, ref, _path = m.groups()
+    names = ["update.json", "version.json"]
+    # 1) 新鲜镜像优先
+    for name in names:
+        for tpl in _FRESH_MIRRORS:
+            add(tpl.format(o=owner, r=repo, ref=ref, path=name))
+        add(f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{name}")
+    # 2)+3) 唯一清单名 / 唯一分支名探测下一版
+    if cur:
+        for v in _next_versions(cur):
+            digits = "".join(str(x) for x in v)
+            uname = f"update-{digits}.json"
+            for tpl in _FRESH_MIRRORS:
+                add(tpl.format(o=owner, r=repo, ref=ref, path=uname))
+            add(f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@{ref}/{uname}")
+            add(f"https://cdn.jsdelivr.net/gh/{owner}/{repo}@release-{digits}/update.json")
+            add(f"https://raw.githack.com/{owner}/{repo}/release-{digits}/update.json")
+    # 4) jsDelivr @main 兜底
+    for name in names:
+        for host in _JSDELIVR_HOSTS:
+            add(f"https://{host}/gh/{owner}/{repo}@{ref}/{name}")
     return out
 
 def _cache_bust(url):
@@ -453,7 +494,7 @@ def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
     return data
 
 def check_update(force=False):
-    """多路并行查清单（多 CDN 节点 × update/version 两名 + raw），取最高版本。
+    """多路并行查清单（新鲜镜像+唯一清单名探测+jsDelivr 节点），取最高版本。
     单节点分支缓存停旧版时其它节点能救回来；结果只缓存60秒，force 时绕过。"""
     now = time.time()
     if not force and _update_cache["data"] is not None and now - _update_cache["at"] < 60:
@@ -465,7 +506,7 @@ def check_update(force=False):
            "checked_at": datetime.now().isoformat(timespec="seconds"),
            "source": "", "attempts": 0, "ok_sources": 0}
     if cfg["manifest_url"]:
-        cands = _manifest_candidates(cfg["manifest_url"])
+        cands = _manifest_candidates(cfg["manifest_url"], cur)
         out["attempts"] = len(cands)
         results, errors = [], []
         def _one(cand):
@@ -474,18 +515,36 @@ def check_update(force=False):
             if not latest or not (man.get("files") or man.get("zip_url")):
                 raise UpdateError("清单缺 version 或 files/zip_url")
             return cand, man, latest
-        ex = ThreadPoolExecutor(max_workers=min(10, len(cands)))
+        ex = ThreadPoolExecutor(max_workers=min(24, len(cands)))
         try:
             futs = {ex.submit(_one, c): c for c in cands}
-            # 最多等8秒：慢线路（代理超时）不再拖住整个查更新，有结果就先用
-            for fut in as_completed(futs, timeout=8):
-                try:
-                    results.append(fut.result())
-                except Exception as e:
-                    errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
+            pending = set(futs)
+            deadline = time.time() + 12  # 最多等12秒，慢线路不无限拖
+            grace_until = None
+            while pending and time.time() < deadline:
+                timeout = deadline - time.time()
+                if grace_until:
+                    timeout = min(timeout, max(0.05, grace_until - time.time()))
+                done, pending = wait(pending, timeout=timeout,
+                                     return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for fut in done:
+                    try:
+                        r = fut.result()
+                        results.append(r)
+                        # 已查到比当前新的版本：再等2.5秒收齐其它线路取最高，不干等满12秒
+                        if _ver_tuple(r[2]) > _ver_tuple(cur) and grace_until is None:
+                            grace_until = time.time() + 2.5
+                    except Exception as e:
+                        errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
+                if grace_until and time.time() >= grace_until:
+                    break
+            if not results and pending:
+                errors.append("更新线路响应超时（12秒内无结果）")
         except Exception:
             if not results:
-                errors.append("更新线路响应超时（8秒内无结果）")
+                errors.append("更新线路响应超时（12秒内无结果）")
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         out["ok_sources"] = len(results)
