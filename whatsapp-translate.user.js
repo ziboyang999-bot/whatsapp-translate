@@ -69,7 +69,7 @@
     --dfy-line:rgba(255,255,255,.14);
     --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.78) 52%, rgba(205,213,228,.72)); --dfy-inv-text:#17181c;
     position:fixed; z-index:9999; display:flex; gap:4px; align-items:center;
-    box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(96vw,720px);
+    box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(calc(100vw - 16px),860px); flex-wrap:nowrap; overflow:visible;
     padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
     background:
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
@@ -246,14 +246,33 @@
   }
   /* 玻璃通透感滑杆 */
   #dfy-toolbar .dfy-glass-ctl{
-    display:inline-flex; align-items:center; gap:5px; flex:none;
-    padding:0 4px 0 8px; color:var(--dfy-sub); font-size:11px; white-space:nowrap;
+    display:inline-flex; align-items:center; gap:5px; flex:0 1 auto; min-width:0;
+    box-sizing:border-box; overflow:hidden;
+    padding:0 2px 0 8px; color:var(--dfy-sub); font-size:11px; white-space:nowrap;
+  }
+  #dfy-toolbar .dfy-glass-ctl > span{ flex:none; }
+  #dfy-toolbar .dfy-min{ flex:none; margin-left:2px; }
+  #dfy-toolbar .dfy-update-btn,#dfy-toolbar .dfy-check-btn{
+    flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+  }
+  @media (max-width:1180px){
+    #dfy-toolbar{ gap:2px; padding:4px; }
+    #dfy-toolbar .dfy-seg button{ padding:5px 7px; }
+    #dfy-toolbar .dfy-go{ padding:7px 9px; }
+    #dfy-toolbar .dfy-auto{ padding:5px 5px; }
+    #dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn{ padding:6px 8px; }
+    #dfy-toolbar .dfy-update-btn{ padding:6px 8px; }
+    #dfy-toolbar .dfy-check-btn{ padding:6px 4px; }
+  }
+  @media (max-width:900px){
+    #dfy-toolbar .dfy-check-btn{ display:none; }
+    #dfy-toolbar .dfy-glass-ctl{ padding-left:4px; }
   }
   #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]{
-    -webkit-appearance:none; appearance:none; width:76px; height:5px; border-radius:999px;
+    -webkit-appearance:none; appearance:none; width:clamp(34px,7vw,76px); flex:1 1 34px; min-width:28px; max-width:76px; height:5px; border-radius:999px;
     background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
-    outline:none; cursor:pointer; margin:0;
+    outline:none; cursor:pointer; margin:0 3px; box-sizing:border-box;
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
     -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
@@ -262,7 +281,7 @@
     box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
     transition:transform .25s cubic-bezier(.34,1.56,.64,1);
   }
-  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.25); }
+  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.08); }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-moz-range-thumb{
     width:14px; height:14px; border-radius:50%;
     background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
@@ -1626,12 +1645,16 @@
     if (!footer) { bar.style.display = 'none'; togglePhrasePanel(bar, false); togglePiPanel(bar, false); return; }
     const r = footer.getBoundingClientRect();
     if (!r.width || r.bottom < 0 || r.top > window.innerHeight) { bar.style.display = 'none'; return; }
-    const left = Math.round(r.left + 8) + 'px'; // 左对齐、宽度自适应，不再整条横贯挡消息
+    const maxW = Math.max(280, Math.min(r.width - 16, window.innerWidth - 16, 860));
+    const leftPx = Math.max(8, Math.min(r.left + 8, window.innerWidth - maxW - 8));
+    const left = Math.round(leftPx) + 'px'; // 左对齐且不超聊天区/窗口，滑杆旋钮和收起按钮不被裁
     const theme = themeOf(footer);
     if (bar.dataset.dfyTheme !== theme) bar.dataset.dfyTheme = theme;
     const bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
     if (bar.style.left !== left) bar.style.left = left;
     if (bar.style.width) bar.style.width = '';
+    const maxWidth = Math.round(maxW) + 'px';
+    if (bar.style.maxWidth !== maxWidth) bar.style.maxWidth = maxWidth;
     if (bar.style.bottom !== bottom) bar.style.bottom = bottom;
     if (bar.style.display !== 'flex') bar.style.display = 'flex';
     positionPhrasePanel();
@@ -3300,7 +3323,7 @@
     glassRange.setAttribute('aria-label', '玻璃通透感');
     const glassPct = document.createElement('span');
     glassPct.textContent = glassRange.value + '%';
-    glassPct.style.cssText = 'min-width:30px;font-variant-numeric:tabular-nums;';
+    glassPct.style.cssText = 'min-width:27px;flex:none;font-variant-numeric:tabular-nums;';
     glassRange.addEventListener('input', () => {
       glassPct.textContent = glassRange.value + '%';
       applyGlassTransparency(glassRange.value);
