@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v4.6.3（大肥鱼）
+// WhatsApp 翻译助手 v4.6.4（大肥鱼）
+// v4.6.4：沉浸光去热点——环境光改居中宽幅均匀低亮、不跟随指针，消除检查更新/设置处亮斑；
 // v4.6.3：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
 // v4.6.1：查更新多路新鲜镜像+唯一清单名，CDN 缓存停旧版也能查到新版（UI 同 v4.6.0 去彩虹纹——单通道折射（删 RGB 色散/红蓝边缘光/彩色光晕/噪点），高级通透清玻璃；
 // 「检查更新」与「更新」合并为一个按钮（检查更新→更新 vX→更新中 x%→更新完成）。
@@ -41,7 +42,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.6.3';
+  const DFY_VERSION = '4.6.4';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -880,7 +881,7 @@
     backdrop-filter:blur(18px) saturate(100%) !important;
   }
 
-  /* ===== v4.6.3 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
+  /* ===== v4.6.4 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
          Huawei immersive light：环境光晕从内容溢出、柔光跟随指针。面板实色不变。 ===== */
   #dfy-toolbar{
     background:
@@ -941,6 +942,32 @@
       inset 0 -1px 0 rgba(0,0,0,.06),
       0 24px 60px rgba(31,38,52,.24),
       0 6px 20px rgba(31,38,52,.14) !important;
+  }
+
+  /* ===== v4.6.4 沉浸光去热点：环境光改居中宽幅均匀低亮，不跟随指针 =====
+     旧版双径向光晕+指针镜面光叠加，指针停右侧时在检查更新/设置上形成亮斑。
+     新版：单层居中椭圆光晕、alpha 大幅降低、无呼吸动画；工具栏本体只留
+     均匀上下渐变，::after 只留均匀顶部 sheen。按钮自身 hover 高光保留。 */
+  #dfy-toolbar{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 42%, rgba(0,0,0,.08)),
+      rgba(29,29,33,var(--dfy-alpha,.55)) !important;
+  }
+  #dfy-toolbar::before{
+    inset:-18px -10px !important; filter:blur(34px) !important; opacity:1 !important;
+    animation:none !important;
+    background:radial-gradient(72% 150% at 50% 50%, rgba(235,240,248,.10), rgba(235,240,248,0) 72%) !important;
+  }
+  #dfy-toolbar::after{
+    background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 34%) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.08) 42%, rgba(0,0,0,.04)),
+      rgba(249,249,251,var(--dfy-alpha-l,.58)) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]::before{
+    background:radial-gradient(72% 150% at 50% 50%, rgba(255,255,255,.16), rgba(255,255,255,0) 72%) !important;
   }
 
 `;
