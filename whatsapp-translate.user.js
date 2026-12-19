@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.4.0
-// @description  外文实时译中文（含自己发的）；输入中文一键译俄文/英文（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
+// @version      4.5.0
+// @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.4.0（大肥鱼）
+// WhatsApp 翻译助手 v4.5.0（大肥鱼）
+// v4.5.0：发文语种改下拉选择（俄/英/乌兹别克/哈萨克/吉尔吉斯/塔吉克/土耳其/阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德/中文，选择记住）；
+// 更新后免刷新 WhatsApp——扩展重载后后台自动把新版 content/page-hook 重注入已打开的 WhatsApp 标签页，旧版先 teardown 清理，工具栏原地换新。
 // v4.4.0：实时玻璃折射——SVG feTurbulence+feDisplacementMap 做 backdrop 边缘折射（位移图按圆角矩形
 // SDF 生成：中心零位移、边缘最强）+ RGB 三通道不同位移量做色散边 + 指针动态镜面光；去掉大模糊
 // 磨砂和噪点塑料感，滑杆越透折射越强、模糊越小；不支持 url() backdrop 的浏览器回退轻模糊。
@@ -44,11 +46,20 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  if (window.__dfyWaTranslateV31) return;
+  const DFY_VERSION = '4.5.0';
+  if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
+  // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
+  // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
+  if (typeof window.__dfyWaTranslateCleanup === 'function') {
+    try { window.__dfyWaTranslateCleanup(); } catch (e) { /* ignore */ }
+  }
+  window.__dfyWaTranslateVersion = DFY_VERSION;
   window.__dfyWaTranslateV31 = true;
-  // 清掉旧版残留工具栏（旧脚本在页面里时）
-  const oldBar = document.getElementById('dfy-toolbar');
-  if (oldBar) oldBar.remove();
+  ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
+    .forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
+  document.documentElement.classList.remove('dfy-refract');
+  const dfyDisposers = []; // teardown 注册表：更新重注入时逐个停掉
+  const dfyOnDispose = (fn) => { dfyDisposers.push(fn); };
 
   // ---------- v2.5 UI 样式（仅外观；动画只用 opacity，不引起布局跳动） ----------
   const DFY_CSS = `
@@ -147,6 +158,40 @@
     background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), inset 1px 0 0 rgba(255,255,255,.5), 0 3px 14px rgba(0,0,0,.28), 0 0 18px rgba(190,205,240,.28); text-shadow:none;
   }
+  /* 发文语种下拉（v4.5）：玻璃菜单浮在工具栏上方 */
+  #dfy-toolbar .dfy-lang-wrap{ position:relative; flex:none; }
+  #dfy-toolbar .dfy-lang-btn{
+    appearance:none; border:none; cursor:pointer; white-space:nowrap; font-family:inherit;
+    display:inline-flex; align-items:center; gap:5px; padding:7px 12px; border-radius:999px;
+    background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-size:12px; font-weight:600;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), 0 3px 14px rgba(0,0,0,.28);
+    transition:opacity .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-lang-btn:hover{ opacity:.9; }
+  #dfy-toolbar .dfy-lang-btn .dfy-lang-caret{ font-size:9px; opacity:.65; transition:transform .2s ease; }
+  #dfy-toolbar .dfy-lang-wrap.dfy-open .dfy-lang-caret{ transform:rotate(180deg); }
+  #dfy-toolbar .dfy-lang-menu{
+    position:absolute; left:0; bottom:calc(100% + 10px); z-index:10001;
+    display:none; grid-template-columns:1fr 1fr; gap:2px; width:236px; max-height:288px; overflow:auto;
+    padding:6px; border-radius:18px; box-sizing:border-box;
+    background:rgba(28,28,30,.92); color:#f5f5f7; border:1px solid rgba(255,255,255,.20);
+    box-shadow:0 18px 50px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.25);
+    -webkit-backdrop-filter:blur(22px) saturate(160%); backdrop-filter:blur(22px) saturate(160%);
+    animation:dfyGlassIn .18s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-menu{
+    background:rgba(250,250,252,.94); color:#1d1d1f; border-color:rgba(0,0,0,.12);
+    box-shadow:0 18px 50px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.9);
+  }
+  #dfy-toolbar .dfy-lang-wrap.dfy-open .dfy-lang-menu{ display:grid; }
+  #dfy-toolbar .dfy-lang-opt{
+    appearance:none; border:none; background:transparent; color:inherit; cursor:pointer;
+    padding:8px 10px; border-radius:12px; font-size:12.5px; font-family:inherit; text-align:left;
+    white-space:nowrap; transition:background .15s ease;
+  }
+  #dfy-toolbar .dfy-lang-opt:hover{ background:rgba(127,127,127,.20); }
+  #dfy-toolbar .dfy-lang-opt.dfy-active{ background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600; }
+  #dfy-toolbar.dfy-collapsed .dfy-lang-wrap{ display:none; }
   #dfy-toolbar .dfy-go{
     appearance:none; flex:none; display:inline-flex; align-items:center; gap:6px;
     border:none; background:var(--dfy-inv-bg); color:var(--dfy-inv-text);
@@ -260,7 +305,7 @@
   }
   @media (max-width:1180px){
     #dfy-toolbar{ gap:2px; padding:4px; }
-    #dfy-toolbar .dfy-seg button{ padding:5px 7px; }
+    #dfy-toolbar .dfy-seg button,#dfy-toolbar .dfy-lang-btn{ padding:5px 8px; }
     #dfy-toolbar .dfy-go{ padding:7px 9px; }
     #dfy-toolbar .dfy-auto{ padding:5px 5px; }
     #dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn{ padding:6px 8px; }
@@ -843,8 +888,17 @@
   try { translateMine = localStorage.getItem('dfyTranslateMine') !== '0'; } catch (e) { /* ignore */ }
   const applyMineClass = () => { if (document.body) document.body.classList.toggle('dfy-mine-off', !translateMine); };
   if (document.body) applyMineClass(); else document.addEventListener('DOMContentLoaded', applyMineClass);
+  // 发文语种（v4.5 下拉选择）：代码为 Google Translate tl 代码，选择存 localStorage
+  const DFY_OUT_LANGS = [
+    ['ru', '俄文'], ['en', '英文'], ['uz', '乌兹别克文'], ['kk', '哈萨克文'],
+    ['ky', '吉尔吉斯文'], ['tg', '塔吉克文'], ['tr', '土耳其文'], ['az', '阿塞拜疆文'],
+    ['ar', '阿拉伯文'], ['fa', '波斯文'], ['ur', '乌尔都文'], ['es', '西班牙文'],
+    ['pt', '葡萄牙文'], ['fr', '法文'], ['de', '德文'], ['zh-CN', '中文'],
+  ];
+  const outLangName = (code) => (DFY_OUT_LANGS.find(([c]) => c === (code || outLang)) || ['', '俄文'])[1];
   let outLang = 'ru';
   try { outLang = localStorage.getItem('dfyOutLang') || 'ru'; } catch (e) { /* ignore */ }
+  if (!DFY_OUT_LANGS.some(([c]) => c === outLang)) outLang = 'ru';
 
   const isChinese = (t) => ((t.match(/[\u4e00-\u9fff]/g) || []).length) / Math.max(t.length, 1) > 0.3;
   const skipText = (t) => /^https?:\/\/\S+$/.test(t) || !/[\p{L}]/u.test(t);
@@ -874,7 +928,8 @@
     return parts;
   }
   async function viaBackup(text, sl, tl) {
-    const src = sl === 'auto' ? guessLang(text) : sl;
+    const src = (sl === 'auto' ? guessLang(text) : sl).replace('zh-CN', 'zh');
+    tl = String(tl).replace('zh-CN', 'zh');
     const outs = [];
     for (const part of chunkText(text)) {
       const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(part) +
@@ -1268,7 +1323,7 @@
   const dfyPending = new Map();
   const dfyCaptureWaiters = new Set(); // 钩子抓到新音频时唤醒 grab 循环，不用干等轮询
   let dfyReqSeq = 0;
-  window.addEventListener('message', (ev) => {
+  const dfyOnHookMessage = (ev) => {
     if (ev.source !== window || !ev.data) return;
     if (ev.data.__dfy === 'captured') {
       dfyHookReady = true;
@@ -1279,7 +1334,9 @@
     dfyHookReady = true;
     const p = dfyPending.get(ev.data.id);
     if (p) { dfyPending.delete(ev.data.id); p(ev.data); }
-  });
+  };
+  window.addEventListener('message', dfyOnHookMessage);
+  dfyOnDispose(() => window.removeEventListener('message', dfyOnHookMessage));
   function waitCaptureEvent(ms) {
     return new Promise((resolve) => {
       const w = () => { clearTimeout(t); dfyCaptureWaiters.delete(w); resolve(); };
@@ -1876,7 +1933,7 @@
     }
     if (setComposerText(el, text)) {
       showToast(bar, asChinese ? '已填入中文，检查后点发送'
-        : '已填入' + (outLang === 'ru' ? '俄文' : '英文') + '话术，检查后点发送');
+        : '已填入' + outLangName() + '话术，检查后点发送');
       togglePhrasePanel(bar, false);
       el.focus();
     } else {
@@ -1901,7 +1958,7 @@
     for (const { p, i } of items) {
       const item = document.createElement('div');
       item.className = 'dfy-p-item';
-      item.title = '点击填入输入框（自动译成' + (outLang === 'ru' ? '俄文' : '英文') + '）';
+      item.title = '点击填入输入框（自动译成' + outLangName() + '）';
       const main = document.createElement('div'); main.className = 'dfy-p-main';
       const name = document.createElement('div'); name.className = 'dfy-p-name'; name.textContent = p.title;
       const body = document.createElement('div'); body.className = 'dfy-p-body'; body.textContent = p.body;
@@ -1959,7 +2016,7 @@
     close.onclick = (ev) => { ev.stopPropagation(); togglePhrasePanel(bar, false); };
     head.append(title, search, add, close);
     const hint = document.createElement('div'); hint.className = 'dfy-p-hint';
-    hint.textContent = '点一条自动译成俄文/英文填入输入框；点「中文」原样填入；✕/点面板外/Esc 关闭';
+    hint.textContent = '点一条自动译成所选语种填入输入框；点「中文」原样填入；✕/点面板外/Esc 关闭';
     const list = document.createElement('div'); list.className = 'dfy-p-list';
     const form = document.createElement('div'); form.className = 'dfy-p-form';
     const fTitle = document.createElement('input');
@@ -3047,7 +3104,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.4.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return DFY_VERSION; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -3267,10 +3324,10 @@
         const r = outcome.r;
         btn.textContent = '更新完成 100%';
         const note = r.helper_restarting
-          ? '语音助手正在自动重启到新版，稍等几秒；扩展重载后请刷新一下 WhatsApp 页面'
+          ? '语音助手正在自动重启到新版，稍等几秒；工具栏会自动原地换成新版，不用刷新 WhatsApp'
           : r.helper_updated
           ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
-          : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
+          : '扩展即将自动重载，工具栏原地换成新版，不用刷新 WhatsApp';
         if (r.helper_updated) {
           for (let i = 0; i < 20; i++) {
             ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note); ui.ensure();
@@ -3282,12 +3339,13 @@
           }
         }
         for (let n = 3; n >= 1; n--) {
-          ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note); ui.ensure();
+          ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版…', note); ui.ensure();
           await new Promise((res) => setTimeout(res, 1000));
         }
-        ui.remove();
+        try { sessionStorage.setItem('dfyJustUpdated', String(r.to)); } catch (e) { /* ignore */ }
+        ui.set(100, '正在原地切换到 v' + r.to + '…', '不用刷新 WhatsApp，工具栏马上换新'); ui.ensure();
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-          try { await chrome.runtime.sendMessage({ type: 'dfy-reload' }); } catch (e) { /* 重载中 */ }
+          try { await chrome.runtime.sendMessage({ type: 'dfy-reload', version: String(r.to) }); } catch (e) { /* 重载中 */ }
         } else location.reload();
       } else if (outcome.ok) {
         ui.set(100, (outcome.r && outcome.r.message) || '已经是最新版', '');
@@ -3312,7 +3370,7 @@
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0;
     const clear = () => {
-      bar.querySelectorAll('button').forEach((b) => {
+      bar.querySelectorAll('button:not(.dfy-lang-opt)').forEach((b) => {
         b.style.transform = '';
         b.style.removeProperty('--dfy-mx');
         b.style.removeProperty('--dfy-my');
@@ -3322,7 +3380,7 @@
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        bar.querySelectorAll('button').forEach((b) => {
+        bar.querySelectorAll('button:not(.dfy-lang-opt)').forEach((b) => {
           if (b.offsetParent === null && getComputedStyle(b).display === 'none') return;
           const r = b.getBoundingClientRect();
           if (!r.width) return;
@@ -3390,7 +3448,7 @@
     document.documentElement.classList.add('dfy-refract');
     // 镜面光跟随指针（工具栏+面板），rAF 节流
     let raf = 0;
-    document.addEventListener('pointermove', (e) => {
+    const dfyGlassPointer = (e) => {
       const el = e.target && e.target.closest &&
         e.target.closest('#dfy-toolbar,#dfy-phrases,#dfy-pi');
       if (!el || raf) return;
@@ -3401,7 +3459,9 @@
         el.style.setProperty('--dfy-lx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
         el.style.setProperty('--dfy-ly', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
       });
-    }, true);
+    };
+    document.addEventListener('pointermove', dfyGlassPointer, true);
+    dfyOnDispose(() => document.removeEventListener('pointermove', dfyGlassPointer, true));
     return true;
   }
   // 边缘位移图：R/G 通道编码采样偏移方向（128=零），边缘最强、中心为零
@@ -3526,19 +3586,67 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.4.0';
+    bar.dataset.dfyV = DFY_VERSION;
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
-    const seg = document.createElement('div');
-    seg.className = 'dfy-seg';
-    seg.setAttribute('role', 'tablist');
-    const mk = (label) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      return b;
+    // 发文语种下拉（v4.5）：点开选常用语种，选择记住；中文→译文/话术都译成所选语种
+    const langWrap = document.createElement('div');
+    langWrap.className = 'dfy-lang-wrap';
+    const btnLang = document.createElement('button');
+    btnLang.type = 'button';
+    btnLang.className = 'dfy-lang-btn';
+    btnLang.title = '选择发出去的语种';
+    btnLang.setAttribute('aria-haspopup', 'listbox');
+    const langLabel = document.createElement('span');
+    const langCaret = document.createElement('span');
+    langCaret.className = 'dfy-lang-caret'; langCaret.textContent = '▾';
+    btnLang.append(langLabel, langCaret);
+    const langMenu = document.createElement('div');
+    langMenu.className = 'dfy-lang-menu';
+    langMenu.setAttribute('role', 'listbox');
+    const paintLang = () => {
+      langLabel.textContent = '发' + outLangName();
+      langMenu.querySelectorAll('.dfy-lang-opt').forEach((o) =>
+        o.classList.toggle('dfy-active', o.dataset.lang === outLang));
     };
-    const btnRu = mk('发俄文'); const btnEn = mk('发英文');
-    seg.append(btnRu, btnEn);
+    DFY_OUT_LANGS.forEach(([code, name]) => {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'dfy-lang-opt';
+      opt.dataset.lang = code;
+      opt.textContent = name;
+      opt.setAttribute('role', 'option');
+      opt.onclick = (ev) => {
+        ev.stopPropagation();
+        outLang = code;
+        try { localStorage.setItem('dfyOutLang', code); } catch (e) { /* ignore */ }
+        paintLang();
+        langWrap.classList.remove('dfy-open');
+        showToast(bar, '发文语种：' + name);
+        refreshGlass();
+      };
+      langMenu.appendChild(opt);
+    });
+    btnLang.onclick = (ev) => {
+      ev.stopPropagation();
+      langWrap.classList.toggle('dfy-open');
+      refreshGlass();
+    };
+    const closeLangMenu = (ev) => {
+      if (!langWrap.isConnected) { document.removeEventListener('pointerdown', closeLangMenu, true); return; }
+      if (ev.target && ev.target.closest && ev.target.closest('.dfy-lang-wrap')) return;
+      langWrap.classList.remove('dfy-open');
+    };
+    document.addEventListener('pointerdown', closeLangMenu, true);
+    const langEsc = (ev) => {
+      if (ev.key === 'Escape') langWrap.classList.remove('dfy-open');
+    };
+    document.addEventListener('keydown', langEsc, true);
+    dfyOnDispose(() => {
+      document.removeEventListener('pointerdown', closeLangMenu, true);
+      document.removeEventListener('keydown', langEsc, true);
+    });
+    langWrap.append(btnLang, langMenu);
+    paintLang();
     const btnGo = document.createElement('button');
     btnGo.type = 'button';
     btnGo.className = 'dfy-go';
@@ -3550,7 +3658,7 @@
     btnPhrase.type = 'button';
     btnPhrase.className = 'dfy-phrase-btn';
     btnPhrase.textContent = '话术';
-    btnPhrase.title = '常用话术：点一条自动译成俄文/英文填入，可自己增删改';
+    btnPhrase.title = '常用话术：点一条自动译成所选语种填入，可自己增删改';
     btnPhrase.onclick = () => togglePhrasePanel(bar);
     const btnPi = document.createElement('button');
     btnPi.type = 'button';
@@ -3632,27 +3740,20 @@
     btnMin.onclick = () => {
       const collapsed = bar.classList.toggle('dfy-collapsed');
       btnMin.textContent = collapsed ? '译' : '–';
-      if (collapsed) { togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
+      if (collapsed) { langWrap.classList.remove('dfy-open'); togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
       positionToolbar(bar);
     };
-    const paint = () => {
-      btnRu.classList.toggle('dfy-active', outLang === 'ru');
-      btnEn.classList.toggle('dfy-active', outLang === 'en');
-      btnRu.setAttribute('aria-pressed', String(outLang === 'ru'));
-      btnEn.setAttribute('aria-pressed', String(outLang === 'en'));
-    };
-    btnRu.onclick = () => { outLang = 'ru'; try { localStorage.setItem('dfyOutLang', 'ru'); } catch (e) {} paint(); };
-    btnEn.onclick = () => { outLang = 'en'; try { localStorage.setItem('dfyOutLang', 'en'); } catch (e) {} paint(); };
     btnGo.onclick = async () => {
       const el = getComposer(); if (!el) return;
       const text = (el.innerText || '').trim();
       if (!text) { showToast(bar, '先输入中文'); return; }
       if (!isChinese(text)) { showToast(bar, '输入框里不是中文，未翻译'); return; }
+      if (outLang === 'zh-CN') { showToast(bar, '发文语种选的是中文，不用翻译'); return; }
       btnGo.disabled = true; goLabel.textContent = '翻译中…';
       try {
         const out = await translate(text, 'zh-CN', outLang);
         if (setComposerText(el, out)) {
-          showToast(bar, '已译好，检查后点发送');
+          showToast(bar, '已译成' + outLangName() + '，检查后点发送');
         } else {
           // 回读校验没通过：绝不谎报已译。尝试把原文写回，避免输入框留半截译文。
           if (composerText(el) !== normCmp(text)) setComposerText(el, text);
@@ -3663,8 +3764,7 @@
       }
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
-    bar.append(seg, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, glassCtl, btnMin);
-    paint();
+    bar.append(langWrap, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, glassCtl, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     document.body.appendChild(bar);
@@ -3687,7 +3787,7 @@
   const isOwnNode = (n) => n.nodeType === 1 &&
     (n.classList.contains('dfy-translation') || n.classList.contains('dfy-voice-wrap') ||
      n.id === 'dfy-toolbar' || n.id === 'dfy-toast' || n.id === 'dfy-phrases' || n.id === 'dfy-pi' || n.id === 'dfy-update-progress' || (n.closest && n.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')));
-  new MutationObserver((mutations) => {
+  const dfyObserver = new MutationObserver((mutations) => {
     // 只对 WA 自己的变化反应；我们插入译文/按钮/工具栏引起的变化一律忽略，断开跳动循环
     const relevant = mutations.some((m) => {
       if (m.target && m.target.closest && m.target.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')) return false;
@@ -3695,20 +3795,50 @@
       return nodes.some((n) => !isOwnNode(n));
     });
     if (relevant) schedule();
-  }).observe(document.body, { childList: true, subtree: true });
+  });
+  dfyObserver.observe(document.body, { childList: true, subtree: true });
+  dfyOnDispose(() => dfyObserver.disconnect());
   window.addEventListener('resize', schedule);
+  dfyOnDispose(() => window.removeEventListener('resize', schedule));
   // 滚动只重定位工具栏，不全量扫描（滚动中反复扫是跳动来源之一）
   let scrollRaf = false;
-  window.addEventListener('scroll', () => {
+  const dfyOnScroll = () => {
     if (scrollRaf) return; scrollRaf = true;
     requestAnimationFrame(() => {
       scrollRaf = false;
       const bar = document.getElementById('dfy-toolbar');
       if (bar) positionToolbar(bar);
     });
-  }, true);
-  setInterval(scan, 8000); // 低频兜底；已译行同hash直接跳过，不碰DOM
+  };
+  window.addEventListener('scroll', dfyOnScroll, true);
+  dfyOnDispose(() => window.removeEventListener('scroll', dfyOnScroll, true));
+  const dfyScanTimer = setInterval(scan, 8000); // 低频兜底；已译行同hash直接跳过，不碰DOM
+  dfyOnDispose(() => clearInterval(dfyScanTimer));
+  dfyOnDispose(() => { if (timer) clearTimeout(timer); });
   scan();
-  setTimeout(() => checkForUpdate(false), 1500); // 打开页面即查（多线路取最高版）
-  setInterval(() => checkForUpdate(false), 5 * 60 * 1000); // 每5分钟查一次
+  const dfyCheckKick = setTimeout(() => checkForUpdate(false), 1500); // 打开页面即查（多线路取最高版）
+  dfyOnDispose(() => clearTimeout(dfyCheckKick));
+  const dfyCheckTimer = setInterval(() => checkForUpdate(false), 5 * 60 * 1000); // 每5分钟查一次
+  dfyOnDispose(() => clearInterval(dfyCheckTimer));
+  // teardown：更新重注入新版前由新版调用，停掉本版一切后台活动并删 UI（译文块保留给新版接管）
+  window.__dfyWaTranslateCleanup = () => {
+    dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
+    ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
+      .forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
+    document.documentElement.classList.remove('dfy-refract');
+    if (window.__dfyWaTranslateVersion === DFY_VERSION) delete window.__dfyWaTranslateVersion;
+    delete window.__dfyWaTranslateV31;
+    delete window.__dfyWaTranslateCleanup;
+  };
+  // 刚免刷新更新完：工具栏出现后报一句新版已生效
+  try {
+    const just = sessionStorage.getItem('dfyJustUpdated');
+    if (just && just === DFY_VERSION) {
+      sessionStorage.removeItem('dfyJustUpdated');
+      setTimeout(() => {
+        const bar = document.getElementById('dfy-toolbar');
+        if (bar) showToast(bar, '已原地更新到 v' + DFY_VERSION + '，不用刷新 WhatsApp', 7000);
+      }, 900);
+    }
+  } catch (e) { /* ignore */ }
 })();
