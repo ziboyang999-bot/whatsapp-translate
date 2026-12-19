@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 v4.9.3（大肥鱼）
+// WhatsApp 翻译助手 v4.9.4（大肥鱼）
+// v4.9.4：高级液态玻璃真通透（tint alpha 大幅下调、blur 收细、饱和适中，
+// 内容透出）；悬停漫反射光（大范围低亮多段衰减，无光斑热点）；无白边、
+// 无固定光、无彩虹（单通道低强度折射不变）；主按钮改半透玻璃非实心白。
 // v4.9.3：去掉固定环境光晕（左右绿/蓝漫溢+彩色外发光+表面 tint 全撤，
 // 环境色采样停用）；只留鼠标经过的光随指动 + 点击按钮涟漪。
 // v4.9.2：华为沉浸光感=光随指动（鼠标经过工具栏/按钮有柔光平滑跟随）
@@ -57,7 +60,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.3';
+  const DFY_VERSION = '4.9.4';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1553,8 +1556,96 @@
   }
 
 
-
-
+  /* ===== v4.9.4 高级液态玻璃：真通透 + 漫反射悬停光 =====
+     通透：tint 只留薄薄一层（alpha 默认≈.26），blur 收细，背景内容透出；
+     漫反射：光是大范围低亮、多段平滑衰减的散射面，不是小光斑热点；
+     无白边（border/inset 描边全撤）、无固定光（::before/::after 保持关）、
+     无彩虹（单通道折射+适中饱和）。面板实色可读不变。 */
+  #dfy-toolbar{
+    -webkit-backdrop-filter:blur(var(--dfy-blur,12px)) saturate(var(--dfy-sat,142%)) brightness(1.06) !important;
+    backdrop-filter:blur(var(--dfy-blur,12px)) saturate(var(--dfy-sat,142%)) brightness(1.06) !important;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.012) 46%, rgba(0,0,0,.045)),
+      rgba(16,20,24,var(--dfy-alpha,.26)) !important;
+    border:1px solid transparent !important;
+    box-shadow:
+      inset 0 12px 18px -12px rgba(255,255,255,.14),
+      inset 0 -14px 20px -12px rgba(0,0,0,.20),
+      0 16px 40px rgba(0,0,0,.30), 0 3px 10px rgba(0,0,0,.18) !important;
+  }
+  html.dfy-refract #dfy-toolbar{
+    -webkit-backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,12px)) saturate(var(--dfy-sat,142%)) brightness(1.06) !important;
+    backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,12px)) saturate(var(--dfy-sat,142%)) brightness(1.06) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.08) 46%, rgba(0,0,0,.02)),
+      rgba(246,248,250,var(--dfy-alpha-l,.29)) !important;
+    border:1px solid transparent !important;
+    box-shadow:
+      inset 0 12px 18px -12px rgba(255,255,255,.55),
+      inset 0 -14px 20px -12px rgba(31,38,52,.10),
+      0 16px 40px rgba(31,38,52,.16), 0 3px 10px rgba(31,38,52,.10) !important;
+  }
+  /* 主按钮：半透玻璃，不再实心白塑料 */
+  #dfy-toolbar .dfy-go{
+    background:linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.20)) !important;
+    color:#ffffff !important; border:1px solid transparent !important;
+    box-shadow:inset 0 10px 14px -10px rgba(255,255,255,.45), 0 2px 8px rgba(0,0,0,.16) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-go{
+    background:linear-gradient(180deg, rgba(28,28,32,.62), rgba(28,28,32,.50)) !important;
+    color:#ffffff !important; border:1px solid transparent !important;
+  }
+  #dfy-toolbar .dfy-lang-btn{
+    background:rgba(255,255,255,.07) !important; border:1px solid transparent !important;
+    box-shadow:none !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-btn{ background:rgba(0,0,0,.045) !important; }
+  /* 漫反射悬停光：整栏大椭圆散射面，多段衰减、无亮核 */
+  #dfy-toolbar .dfy-light-spot{
+    background:radial-gradient(460px 150px at var(--dfy-px) var(--dfy-py),
+      rgba(255,255,255,.145) 0%, rgba(255,255,255,.105) 26%,
+      rgba(255,255,255,.062) 48%, rgba(255,255,255,.028) 68%,
+      rgba(255,255,255,0) 88%) !important;
+    mix-blend-mode:screen; transition:opacity .45s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-light-spot{
+    mix-blend-mode:normal;
+    background:radial-gradient(460px 150px at var(--dfy-px) var(--dfy-py),
+      rgba(255,255,255,.42) 0%, rgba(255,255,255,.30) 26%,
+      rgba(255,255,255,.17) 48%, rgba(255,255,255,.07) 68%,
+      rgba(255,255,255,0) 88%) !important;
+  }
+  /* 按钮漫反射：宽散射、低亮，不形成实心 pill */
+  #dfy-toolbar button:not(.dfy-lang-opt)::after{
+    background:radial-gradient(170px 90px at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.16) 0%, rgba(255,255,255,.10) 34%,
+      rgba(255,255,255,.045) 58%, rgba(255,255,255,0) 84%) !important;
+    transition:opacity .32s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] button:not(.dfy-lang-opt)::after{
+    background:radial-gradient(170px 90px at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.55) 0%, rgba(255,255,255,.34) 34%,
+      rgba(255,255,255,.15) 58%, rgba(255,255,255,0) 84%) !important;
+  }
+  #dfy-toolbar .dfy-auto:hover,#dfy-toolbar .dfy-update-btn:hover,
+  #dfy-toolbar .dfy-phrase-btn:hover,#dfy-toolbar .dfy-pi-btn:hover,
+  #dfy-toolbar .dfy-lang-btn:hover{ background:rgba(255,255,255,.045) !important; }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-auto:hover,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-update-btn:hover,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-phrase-btn:hover,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-pi-btn:hover,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-btn:hover{ background:rgba(0,0,0,.035) !important; }
+  /* 点击漫反射涟漪：低亮宽扩散 */
+  #dfy-toolbar .dfy-ripple{
+    background:radial-gradient(circle,
+      rgba(255,255,255,.34), rgba(255,255,255,.16) 42%, rgba(255,255,255,0) 72%) !important;
+  }
+  #dfy-toolbar button:not(.dfy-lang-opt):active{
+    filter:brightness(1.06);
+    box-shadow:inset 0 0 22px rgba(255,255,255,.14) !important;
+  }
 
 `;
   function ensureStyle() {
@@ -4361,9 +4452,9 @@
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
-    const alpha = 0.66 - 0.34 * t;          // .66 -> .32（真通透，内容透出；面板实色不受影响）
-    const blur = (18 - 5 * t).toFixed(1);   // 18px -> 13px（Apple 配方 blur+saturate+brightness）
-    const sat = Math.round(148 + 22 * t);   // 148% -> 170%（玻璃厚度感；单通道折射无色散，不出彩虹）
+    const alpha = 0.40 - 0.26 * t;          // .40 -> .14（v4.9.4 真通透；默认55%≈.26，内容透出）
+    const blur = (14 - 4 * t).toFixed(1);   // 14px -> 10px（清玻璃不糊成灰条）
+    const sat = Math.round(132 + 18 * t);   // 132% -> 150%（适中，不放大颜色出彩虹）
     const bright = (1.05 + 0.05 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
