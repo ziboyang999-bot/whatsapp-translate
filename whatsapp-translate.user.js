@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.0.6
+// @version      5.0.7
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,12 @@
 
 
 
-// WhatsApp 翻译助手 v5.0.6（大肥鱼）
+// WhatsApp 翻译助手 v5.0.7（大肥鱼）
+// v5.0.7：修点 PI 语言选项直接退出 PI 面板——菜单挂 body 顶层后，旧版残留的
+// 点面板外关闭监听（无菜单豁免）把菜单点击当面板外点击。语言菜单/触发器在
+// window 捕获阶段拦下 pointerdown，旧监听收不到；面板关闭监听加代际守卫并
+// 注册 teardown 注销。PI/摘要语言扩到乌兹别克/哈萨克/吉尔吉斯/塔吉克/土耳其/
+// 阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德（纯语种+英双语，摘要全语种可选）。
 // v5.0.6：修 PI 语言下拉点不动/点开没选项——菜单原在面板内，面板
 // overflow:hidden+毛玻璃(backdrop-filter 成包含块)把 fixed 菜单裁掉；
 // 改菜单挂到 body 顶层(portal)全选项渲染；选择器外层 label 改 div，
@@ -99,7 +104,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.6';
+  const DFY_VERSION = '5.0.7';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -784,7 +789,7 @@
     border-radius:14px; background:#1c1c1f; color:#ffffff;
     border:1px solid rgba(255,255,255,.24);
     box-shadow:0 18px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.22);
-    animation:dfyGlassIn .16s ease;
+    animation:dfyGlassIn .16s ease; max-height:min(62vh,440px); overflow-y:auto;
   }
   .dfy-pi-lang-menu[data-dfy-theme="light"]{
     background:#ffffff; color:#111113; border-color:rgba(0,0,0,.16);
@@ -3196,18 +3201,24 @@
     if (!panel.dataset.dfyCloseBound) {
       panel.dataset.dfyCloseBound = '1';
       // 点面板外关闭（「话术」按钮本身除外，它负责开关切换，避免刚开就被关）
-      document.addEventListener('pointerdown', (ev) => {
-        if (!panel.classList.contains('dfy-show')) return;
+      const onPhraseDown = (ev) => {
+        if (!dfyAlive() || !panel.classList.contains('dfy-show')) return;
         const t = ev.target;
         if (t && t.closest && (t.closest('#dfy-phrases') || t.closest('.dfy-phrase-btn'))) return;
         togglePhrasePanel(bar, false);
-      }, true);
+      };
+      document.addEventListener('pointerdown', onPhraseDown, true);
       // Esc 关闭（捕获阶段并阻止冒泡，避免 WhatsApp 把 Esc 当关聊天）
-      document.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
+      const onPhraseKey = (ev) => {
+        if (!dfyAlive() || ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
         ev.preventDefault(); ev.stopPropagation();
         togglePhrasePanel(bar, false);
-      }, true);
+      };
+      document.addEventListener('keydown', onPhraseKey, true);
+      dfyOnDispose(() => {
+        document.removeEventListener('pointerdown', onPhraseDown, true);
+        document.removeEventListener('keydown', onPhraseKey, true);
+      });
     }
     return panel;
   }
@@ -3290,7 +3301,17 @@
   }
   // v3.7：PI 生成语言。en 英文 / ru 俄文 / en-ru 英俄（默认）/ zh-en 中英 / zh-ru 中俄。
   // 标签按所选语言拼接（双语用 · 连接）；摘要语言：含俄文->俄文，纯英文->英文，中英->中文。
-  const PI_LANGS = { en: ['en'], ru: ['ru'], 'en-ru': ['en', 'ru'], 'zh-en': ['zh', 'en'], 'zh-ru': ['zh', 'ru'] };
+  // v5.0.7 扩语种：纯语种 + 英文双语（en-uz 等）；摘要全单语种可选
+  const PI_EXTRA_LANGS = [['uz', '乌兹别克文', "O'zbek"], ['kk', '哈萨克文', 'Қазақша'],
+    ['ky', '吉尔吉斯文', 'Кыргызча'], ['tj', '塔吉克文', 'Тоҷикӣ'], ['tr', '土耳其文', 'Türkçe'],
+    ['az', '阿塞拜疆文', 'Azərbaycan'], ['ar', '阿拉伯文', 'العربية'], ['fa', '波斯文', 'فارسی'],
+    ['ur', '乌尔都文', 'اردو'], ['es', '西班牙文', 'Español'], ['pt', '葡萄牙文', 'Português'],
+    ['fr', '法文', 'Français'], ['de', '德文', 'Deutsch']];
+  const PI_SINGLE_LANGS = ['en', 'ru', 'zh'].concat(PI_EXTRA_LANGS.map(([c]) => c));
+  const PI_LANG_NAMES = { en: '英文', ru: '俄文', zh: '中文' };
+  PI_EXTRA_LANGS.forEach(([c, zh]) => { PI_LANG_NAMES[c] = zh; });
+  const PI_LANGS = { en: ['en'], ru: ['ru'], zh: ['zh'], 'en-ru': ['en', 'ru'], 'zh-en': ['zh', 'en'], 'zh-ru': ['zh', 'ru'] };
+  PI_EXTRA_LANGS.forEach(([c]) => { PI_LANGS[c] = [c]; PI_LANGS['en-' + c] = ['en', c]; });
   const PI_LABELS = {
     en: { title: 'PROFORMA INVOICE', piNo: 'PI No.', date: 'Date', seller: 'Seller', buyer: 'Buyer',
       product: 'Product', size: 'Size', qty: 'Qty', unitPrice: 'Unit Price', amount: 'Amount',
@@ -3310,6 +3331,19 @@
       delivery: '交货期', notes: '备注', bankDetails: '银行信息', beneficiary: '收款人',
       bank: '银行', account: '账号', tel: '电话', address: '地址', country: '国家',
       sellerSig: '卖家签字', buyerSig: '买家签字' },
+    uz: { title: 'PROFORMA HISOB-FAKTURA', piNo: 'PI raqami', date: 'Sana', seller: 'Sotuvchi', buyer: 'Xaridor', product: 'Mahsulot', size: 'O\'lcham', qty: 'Miqdor', unitPrice: 'Birlik narxi', amount: 'Summa', goods: 'Tovarlar', freight: 'Yetkazib berish', total: 'Jami', terms: 'Shartlar', payment: 'To\'lov', delivery: 'Yetkazib berish muddati', notes: 'Izohlar', bankDetails: 'Bank rekvizitlari', beneficiary: 'Qabul qiluvchi', bank: 'Bank', account: 'Hisob raqami', tel: 'Telefon', address: 'Manzil', country: 'Mamlakat', sellerSig: 'Sotuvchi imzosi', buyerSig: 'Xaridor imzosi' },
+    kk: { title: 'ПРОФОРМА ШОТ', piNo: 'PI нөмірі', date: 'Күні', seller: 'Сатушы', buyer: 'Сатып алушы', product: 'Тауар', size: 'Өлшемі', qty: 'Саны', unitPrice: 'Бірлік бағасы', amount: 'Сомасы', goods: 'Тауарлар', freight: 'Жеткізу', total: 'Барлығы', terms: 'Шарттар', payment: 'Төлем', delivery: 'Жеткізу мерзімі', notes: 'Ескертпелер', bankDetails: 'Банк деректемелері', beneficiary: 'Алушы', bank: 'Банк', account: 'Шот нөмірі', tel: 'Телефон', address: 'Мекенжай', country: 'Ел', sellerSig: 'Сатушы қолы', buyerSig: 'Сатып алушы қолы' },
+    ky: { title: 'ПРОФОРМА ЭСЕП', piNo: 'PI номери', date: 'Датасы', seller: 'Сатуучу', buyer: 'Сатып алуучу', product: 'Товар', size: 'Өлчөмү', qty: 'Саны', unitPrice: 'Бирдик баасы', amount: 'Суммасы', goods: 'Товарлар', freight: 'Жеткирүү', total: 'Жалпы', terms: 'Шарттар', payment: 'Төлөм', delivery: 'Жеткирүү мөөнөтү', notes: 'Эскертүүлөр', bankDetails: 'Банк реквизиттери', beneficiary: 'Алуучу', bank: 'Банк', account: 'Эсеп номери', tel: 'Телефон', address: 'Дарек', country: 'Өлкө', sellerSig: 'Сатуучунун колу', buyerSig: 'Сатып алуучунун колу' },
+    tj: { title: 'ПРОФОРМА-ҲИСОБ', piNo: 'Рақами PI', date: 'Сана', seller: 'Фурӯшанда', buyer: 'Харидор', product: 'Мол', size: 'Андоза', qty: 'Миқдор', unitPrice: 'Нархи воҳид', amount: 'Маблағ', goods: 'Молҳо', freight: 'Интиқол', total: 'Ҷамъ', terms: 'Шартҳо', payment: 'Пардохт', delivery: 'Мӯҳлати интиқол', notes: 'Эзоҳҳо', bankDetails: 'Маълумоти бонкӣ', beneficiary: 'Қабулкунанда', bank: 'Бонк', account: 'Рақами ҳисоб', tel: 'Телефон', address: 'Суроға', country: 'Кишвар', sellerSig: 'Имзои фурӯшанда', buyerSig: 'Имзои харидор' },
+    tr: { title: 'PROFORMA FATURA', piNo: 'PI No.', date: 'Tarih', seller: 'Satıcı', buyer: 'Alıcı', product: 'Ürün', size: 'Ölçü', qty: 'Adet', unitPrice: 'Birim Fiyat', amount: 'Tutar', goods: 'Ürünler', freight: 'Nakliye', total: 'Toplam', terms: 'Şartlar', payment: 'Ödeme', delivery: 'Teslim Süresi', notes: 'Notlar', bankDetails: 'Banka Bilgileri', beneficiary: 'Lehtar', bank: 'Banka', account: 'Hesap No.', tel: 'Telefon', address: 'Adres', country: 'Ülke', sellerSig: 'Satıcı imzası', buyerSig: 'Alıcı imzası' },
+    az: { title: 'PROFORMA QAYIMƏ', piNo: 'PI nömrəsi', date: 'Tarix', seller: 'Satıcı', buyer: 'Alıcı', product: 'Məhsul', size: 'Ölçü', qty: 'Miqdar', unitPrice: 'Vahid qiyməti', amount: 'Məbləğ', goods: 'Məhsullar', freight: 'Çatdırılma', total: 'Cəmi', terms: 'Şərtlər', payment: 'Ödəniş', delivery: 'Çatdırılma müddəti', notes: 'Qeydlər', bankDetails: 'Bank rekvizitləri', beneficiary: 'Alan', bank: 'Bank', account: 'Hesab nömrəsi', tel: 'Telefon', address: 'Ünvan', country: 'Ölkə', sellerSig: 'Satıcının imzası', buyerSig: 'Alıcının imzası' },
+    ar: { title: 'فاتورة أولية', piNo: 'رقم الفاتورة', date: 'التاريخ', seller: 'البائع', buyer: 'المشتري', product: 'المنتج', size: 'المقاس', qty: 'الكمية', unitPrice: 'سعر الوحدة', amount: 'المبلغ', goods: 'البضائع', freight: 'الشحن', total: 'الإجمالي', terms: 'الشروط', payment: 'الدفع', delivery: 'مدة التسليم', notes: 'ملاحظات', bankDetails: 'بيانات البنك', beneficiary: 'المستفيد', bank: 'البنك', account: 'رقم الحساب', tel: 'الهاتف', address: 'العنوان', country: 'الدولة', sellerSig: 'توقيع البائع', buyerSig: 'توقيع المشتري' },
+    fa: { title: 'پیش‌فاکتور', piNo: 'شماره پیش‌فاکتور', date: 'تاریخ', seller: 'فروشنده', buyer: 'خریدار', product: 'محصول', size: 'اندازه', qty: 'تعداد', unitPrice: 'قیمت واحد', amount: 'مبلغ', goods: 'کالاها', freight: 'حمل', total: 'مجموع', terms: 'شرایط', payment: 'پرداخت', delivery: 'زمان تحویل', notes: 'یادداشت‌ها', bankDetails: 'اطلاعات بانکی', beneficiary: 'ذینفع', bank: 'بانک', account: 'شماره حساب', tel: 'تلفن', address: 'نشانی', country: 'کشور', sellerSig: 'امضای فروشنده', buyerSig: 'امضای خریدار' },
+    ur: { title: 'پروفارما انوائس', piNo: 'PI نمبر', date: 'تاریخ', seller: 'فروخت کنندہ', buyer: 'خریدار', product: 'مصنوعات', size: 'سائز', qty: 'مقدار', unitPrice: 'فی اکائی قیمت', amount: 'رقم', goods: 'سامان', freight: 'ترسیل', total: 'کل', terms: 'شرائط', payment: 'ادائیگی', delivery: 'ترسیل کی مدت', notes: 'نوٹس', bankDetails: 'بینک کی تفصیلات', beneficiary: 'وصول کنندہ', bank: 'بینک', account: 'اکاؤنٹ نمبر', tel: 'فون', address: 'پتہ', country: 'ملک', sellerSig: 'فروخت کنندہ کے دستخط', buyerSig: 'خریدار کے دستخط' },
+    es: { title: 'FACTURA PROFORMA', piNo: 'N.º PI', date: 'Fecha', seller: 'Vendedor', buyer: 'Comprador', product: 'Producto', size: 'Tamaño', qty: 'Cantidad', unitPrice: 'Precio unitario', amount: 'Importe', goods: 'Mercancía', freight: 'Flete', total: 'Total', terms: 'Condiciones', payment: 'Pago', delivery: 'Plazo de entrega', notes: 'Notas', bankDetails: 'Datos bancarios', beneficiary: 'Beneficiario', bank: 'Banco', account: 'N.º de cuenta', tel: 'Teléfono', address: 'Dirección', country: 'País', sellerSig: 'Firma del vendedor', buyerSig: 'Firma del comprador' },
+    pt: { title: 'FATURA PROFORMA', piNo: 'N.º PI', date: 'Data', seller: 'Vendedor', buyer: 'Comprador', product: 'Produto', size: 'Tamanho', qty: 'Quantidade', unitPrice: 'Preço unitário', amount: 'Valor', goods: 'Mercadorias', freight: 'Frete', total: 'Total', terms: 'Condições', payment: 'Pagamento', delivery: 'Prazo de entrega', notes: 'Observações', bankDetails: 'Dados bancários', beneficiary: 'Beneficiário', bank: 'Banco', account: 'N.º da conta', tel: 'Telefone', address: 'Endereço', country: 'País', sellerSig: 'Assinatura do vendedor', buyerSig: 'Assinatura do comprador' },
+    fr: { title: 'FACTURE PROFORMA', piNo: 'N° PI', date: 'Date', seller: 'Vendeur', buyer: 'Acheteur', product: 'Produit', size: 'Taille', qty: 'Quantité', unitPrice: 'Prix unitaire', amount: 'Montant', goods: 'Marchandises', freight: 'Fret', total: 'Total', terms: 'Conditions', payment: 'Paiement', delivery: 'Délai de livraison', notes: 'Remarques', bankDetails: 'Coordonnées bancaires', beneficiary: 'Bénéficiaire', bank: 'Banque', account: 'N° de compte', tel: 'Téléphone', address: 'Adresse', country: 'Pays', sellerSig: 'Signature du vendeur', buyerSig: 'Signature de l\'acheteur' },
+    de: { title: 'PROFORMA-RECHNUNG', piNo: 'PI-Nr.', date: 'Datum', seller: 'Verkäufer', buyer: 'Käufer', product: 'Produkt', size: 'Größe', qty: 'Menge', unitPrice: 'Einzelpreis', amount: 'Betrag', goods: 'Waren', freight: 'Fracht', total: 'Gesamt', terms: 'Bedingungen', payment: 'Zahlung', delivery: 'Lieferzeit', notes: 'Anmerkungen', bankDetails: 'Bankdaten', beneficiary: 'Begünstigter', bank: 'Bank', account: 'Kontonummer', tel: 'Telefon', address: 'Adresse', country: 'Land', sellerSig: 'Unterschrift Verkäufer', buyerSig: 'Unterschrift Käufer' },
   };
   const piLangMode = (d) => (d && PI_LANGS[d.lang] ? d.lang : 'en-ru');
   const piLangs = (d) => PI_LANGS[piLangMode(d)];
@@ -3318,10 +3352,10 @@
     return upper ? v.toUpperCase() : v;
   };
   const piSummaryLang = (d) => {
-    // v5.0.5 摘要语言独立可选（ru/en/zh），没选过才按 PDF 生成语言推导
-    if (d && ['ru', 'en', 'zh'].includes(d.summaryLang)) return d.summaryLang;
-    const m = piLangMode(d);
-    return m === 'en' ? 'en' : (m === 'zh-en' ? 'zh' : 'ru');
+    // v5.0.5 摘要语言独立可选；v5.0.7 扩到全部单语种，没选过才按 PDF 生成语言推导
+    if (d && PI_SINGLE_LANGS.includes(d.summaryLang)) return d.summaryLang;
+    const ls = piLangs(d);
+    return ls.length === 1 ? ls[0] : (ls.includes('ru') ? 'ru' : ls[ls.length - 1]);
   };
   // v3.6.1：联系方式拆栏。旧版 sellerContact/buyerContact 合并文本自动迁移：
   // 邮箱按格式识别；带 WhatsApp/Tel/电话 标签的归对应栏；纯号码归电话；其余归地址。
@@ -3404,11 +3438,18 @@
     lab.appendChild(el);
     return lab;
   }
-  const PI_LANG_OPTIONS = [['en', 'English only · 纯英文', '纯英文 EN'], ['ru', 'Русский · 纯俄文', '纯俄文 RU'],
-    ['en-ru', 'English + Русский · 英俄双语', '英俄 EN+RU'], ['zh-en', '中文 + English · 中英双语', '中英 ZH+EN'],
-    ['zh-ru', '中文 + Русский · 中俄双语', '中俄 ZH+RU']];
+  const PI_LANG_OPTIONS = [['en-ru', 'English + Русский · 英俄双语', '英俄 EN+RU'],
+    ['en', 'English only · 纯英文', '纯英文 EN'], ['ru', 'Русский · 纯俄文', '纯俄文 RU'],
+    ['zh-en', '中文 + English · 中英双语', '中英 ZH+EN'], ['zh-ru', '中文 + Русский · 中俄双语', '中俄 ZH+RU'],
+    ['zh', '中文 · 纯中文', '纯中文 ZH']]
+    .concat(PI_EXTRA_LANGS.flatMap(([c, zh, native]) => [
+      [c, native + ' · 纯' + zh, '纯' + zh + ' ' + c.toUpperCase()],
+      ['en-' + c, 'English + ' + native + ' · 英' + zh.replace(/文$/, '') + '双语',
+        '英' + zh.replace(/文$/, '') + ' EN+' + c.toUpperCase()],
+    ]));
   const PI_SUMMARY_LANG_OPTIONS = [['ru', 'Русский · 俄文', '俄文 RU'], ['en', 'English · 英文', '英文 EN'],
-    ['zh', '中文', '中文 ZH']];
+    ['zh', '中文', '中文 ZH']]
+    .concat(PI_EXTRA_LANGS.map(([c, zh, native]) => [c, native + ' · ' + zh, zh + ' ' + c.toUpperCase()]));
   function piLangSelect(short, kind) {
     const isSummary = kind === 'summaryLang';
     const OPTIONS = isSummary ? PI_SUMMARY_LANG_OPTIONS : PI_LANG_OPTIONS;
@@ -3493,11 +3534,24 @@
       close();
     };
     document.addEventListener('pointerdown', onDoc, true);
-    const onKey = (ev) => { if (ev.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey, true);
+    // v5.0.7 根修点语言退出 PI：菜单挂 body 顶层后，旧版残留的「点面板外关闭」
+    // 监听（无菜单豁免、teardown 没注销）把菜单点击当面板外点击关掉 PI。
+    // window 捕获先于 document 捕获：语言菜单/触发器的 pointerdown 在此拦下，
+    // 旧监听根本收不到；click 不受影响，选项/触发器照常工作。
+    const onWinDown = (ev) => {
+      const t = ev.target;
+      if (t && t.closest && t.closest('.dfy-pi-lang-menu,.dfy-pi-lang-dd')) ev.stopPropagation();
+    };
+    window.addEventListener('pointerdown', onWinDown, true);
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape' || !menu.classList.contains('dfy-open')) return;
+      ev.preventDefault(); ev.stopPropagation(); close(); // 只关菜单，不关 PI 面板
+    };
+    window.addEventListener('keydown', onKey, true);
     if (typeof dfyOnDispose === 'function') dfyOnDispose(() => {
       document.removeEventListener('pointerdown', onDoc, true);
-      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onWinDown, true);
+      window.removeEventListener('keydown', onKey, true);
       menu.remove();
     });
     wrap.append(trigger);
@@ -3539,7 +3593,7 @@
     const btn = panel.querySelector('.dfy-pi-summary-btn');
     if (!btn || (!sel && !langSel)) return;
     const lang = piSummaryLang({ summaryLang: sel && sel.value, lang: langSel && langSel.value });
-    btn.textContent = { ru: '俄文摘要填入输入框', en: '英文摘要填入输入框', zh: '中文摘要填入输入框' }[lang];
+    btn.textContent = (PI_LANG_NAMES[lang] || '俄文') + '摘要填入输入框';
   }
   function resizeImageFile(file) {
     // 产品图压缩到最长边 700px JPEG 再存，避免 chrome.storage 配额爆掉
@@ -3658,8 +3712,8 @@
   function fillPiForm(d) {
     migratePiContacts(d);
     if (!PI_LANGS[d.lang]) d.lang = (dfyPiSettings && PI_LANGS[dfyPiSettings.lang]) ? dfyPiSettings.lang : 'en-ru';
-    if (!['ru', 'en', 'zh'].includes(d.summaryLang))
-      d.summaryLang = (dfyPiSettings && ['ru', 'en', 'zh'].includes(dfyPiSettings.summaryLang))
+    if (!PI_SINGLE_LANGS.includes(d.summaryLang))
+      d.summaryLang = (dfyPiSettings && PI_SINGLE_LANGS.includes(dfyPiSettings.summaryLang))
         ? dfyPiSettings.summaryLang : piSummaryLang(d);
     const panel = document.getElementById('dfy-pi');
     if (!panel) return;
@@ -3667,40 +3721,39 @@
     renderPiItems(document.getElementById('dfy-toolbar'), d.items);
     updatePiSummaryBtn();
   }
+  // v5.0.7 摘要模板全语种：hello(piNo,date)/unit/freight/total/payment/delivery/close
+  const PI_SUMMARY_TEXT = {
+    en: { hello: (n, dt) => 'Hello! Please find our proforma invoice (PI) No. ' + n + ' dated ' + dt + '.', unit: 'pcs', freight: 'Freight', total: 'Total amount', payment: 'Payment terms', delivery: 'Delivery time', close: 'Please check and confirm. Thank you!' },
+    zh: { hello: (n, dt) => '您好！这是我们的形式发票（PI）编号 ' + n + '，日期 ' + dt + '。', unit: '樘', freight: '运费', total: '总价', payment: '付款方式', delivery: '交货期', close: '请核对确认，谢谢！' },
+    ru: { hello: (n, dt) => 'Здравствуйте! Отправляю вам проформу-инвойс (PI) № ' + n + ' от ' + dt + '.', unit: 'шт', freight: 'Доставка (freight)', total: 'Итого к оплате', payment: 'Условия оплаты', delivery: 'Срок производства/поставки', close: 'Пожалуйста, проверьте и подтвердите. Спасибо!' },
+    uz: { hello: (n, dt) => 'Assalomu alaykum! ' + dt + ' sanadagi ' + n + ' raqamli proforma hisob-fakturamizni (PI) yuboraman.', unit: 'dona', freight: 'Yetkazib berish', total: 'Jami summa', payment: "To'lov shartlari", delivery: 'Yetkazib berish muddati', close: 'Iltimos, tekshirib tasdiqlang. Rahmat!' },
+    kk: { hello: (n, dt) => 'Сәлеметсіз бе! ' + dt + ' күнгі ' + n + ' нөмірлі проформа шотымызды (PI) жіберемін.', unit: 'дана', freight: 'Жеткізу', total: 'Төленетін барлық сома', payment: 'Төлем шарттары', delivery: 'Жеткізу мерзімі', close: 'Тексеріп, растауыңызды сұраймын. Рақмет!' },
+    ky: { hello: (n, dt) => 'Саламатсызбы! ' + dt + ' күнкү ' + n + ' номерлүү проформа эсебибизди (PI) жөнөтөм.', unit: 'даана', freight: 'Жеткирүү', total: 'Төлөнүүчү жалпы сумма', payment: 'Төлөм шарттары', delivery: 'Жеткирүү мөөнөтү', close: 'Текшерип, ырастап коюңуз. Рахмат!' },
+    tj: { hello: (n, dt) => 'Салом! Проформа-ҳисоби (PI) № ' + n + ' аз ' + dt + '-ро мефиристам.', unit: 'дона', freight: 'Интиқол', total: 'Маблағи умумӣ', payment: 'Шартҳои пардохт', delivery: 'Мӯҳлати интиқол', close: 'Лутфан санҷед ва тасдиқ кунед. Ташаккур!' },
+    tr: { hello: (n, dt) => 'Merhaba! ' + dt + ' tarihli ' + n + ' numaralı proforma faturamızı (PI) gönderiyorum.', unit: 'adet', freight: 'Nakliye', total: 'Toplam tutar', payment: 'Ödeme şartları', delivery: 'Teslim süresi', close: 'Lütfen kontrol edip onaylayın. Teşekkürler!' },
+    az: { hello: (n, dt) => 'Salam! ' + dt + ' tarixli ' + n + ' nömrəli proforma qaiməmizi (PI) göndərirəm.', unit: 'ədəd', freight: 'Çatdırılma', total: 'Cəmi məbləğ', payment: 'Ödəniş şərtləri', delivery: 'Çatdırılma müddəti', close: 'Zəhmət olmasa yoxlayıb təsdiqləyin. Təşəkkürlər!' },
+    ar: { hello: (n, dt) => 'مرحباً! أرسل إليكم الفاتورة الأولية (PI) رقم ' + n + ' بتاريخ ' + dt + '.', unit: 'قطعة', freight: 'الشحن', total: 'المبلغ الإجمالي', payment: 'شروط الدفع', delivery: 'مدة التسليم', close: 'يرجى التحقق والتأكيد. شكراً لكم!' },
+    fa: { hello: (n, dt) => 'سلام! پیش‌فاکتور (PI) شماره ' + n + ' به تاریخ ' + dt + ' را ارسال می‌کنم.', unit: 'عدد', freight: 'حمل', total: 'مبلغ کل', payment: 'شرایط پرداخت', delivery: 'زمان تحویل', close: 'لطفاً بررسی و تأیید کنید. سپاسگزارم!' },
+    ur: { hello: (n, dt) => 'السلام علیکم! ' + dt + ' کی پروفارما انوائس (PI) نمبر ' + n + ' بھیج رہا ہوں۔', unit: 'عدد', freight: 'ترسیل', total: 'کل رقم', payment: 'ادائیگی کی شرائط', delivery: 'ترسیل کی مدت', close: 'براہ کرم جانچ کر تصدیق کریں۔ شکریہ!' },
+    es: { hello: (n, dt) => '¡Hola! Le envío nuestra factura proforma (PI) n.º ' + n + ' de fecha ' + dt + '.', unit: 'uds.', freight: 'Flete', total: 'Importe total', payment: 'Condiciones de pago', delivery: 'Plazo de entrega', close: 'Por favor, revísela y confírmela. ¡Gracias!' },
+    pt: { hello: (n, dt) => 'Olá! Envio a nossa fatura proforma (PI) n.º ' + n + ' de ' + dt + '.', unit: 'un.', freight: 'Frete', total: 'Valor total', payment: 'Condições de pagamento', delivery: 'Prazo de entrega', close: 'Por favor, verifique e confirme. Obrigado!' },
+    fr: { hello: (n, dt) => 'Bonjour ! Je vous envoie notre facture proforma (PI) n° ' + n + ' du ' + dt + '.', unit: 'pcs', freight: 'Fret', total: 'Montant total', payment: 'Conditions de paiement', delivery: 'Délai de livraison', close: 'Merci de vérifier et de confirmer. Merci !' },
+    de: { hello: (n, dt) => 'Hallo! Ich sende Ihnen unsere Proforma-Rechnung (PI) Nr. ' + n + ' vom ' + dt + '.', unit: 'Stk.', freight: 'Fracht', total: 'Gesamtbetrag', payment: 'Zahlungsbedingungen', delivery: 'Lieferzeit', close: 'Bitte prüfen und bestätigen. Vielen Dank!' },
+  };
   function piSummary(d) {
     const t = piTotals(d);
     const lang = piSummaryLang(d);
-    const itemLine = (it, i, unit) => (i + 1) + ') ' + [it.model, it.spec, it.size].filter(Boolean).join(' ') +
-      ' — ' + (it.qty || 0) + ' ' + unit + ' × ' + piMoney(it.price) + ' = ' + piMoney(piNum(it.qty) * piNum(it.price));
-    let lines;
-    if (lang === 'en') {
-      lines = ['Hello! Please find our proforma invoice (PI) No. ' + (d.piNo || '') +
-        ' dated ' + (d.date || piToday()) + '.'];
-      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, 'pcs')));
-      if (t.freight) lines.push('Freight: ' + piMoney(t.freight));
-      lines.push('Total amount: ' + piMoney(t.total));
-      if (d.payment) lines.push('Payment terms: ' + d.payment);
-      if (d.delivery) lines.push('Delivery time: ' + d.delivery);
-      lines.push('Please check and confirm. Thank you!');
-    } else if (lang === 'zh') {
-      lines = ['您好！这是我们的形式发票（PI）编号 ' + (d.piNo || '') +
-        '，日期 ' + (d.date || piToday()) + '。'];
-      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, '樘')));
-      if (t.freight) lines.push('运费：' + piMoney(t.freight));
-      lines.push('总价：' + piMoney(t.total));
-      if (d.payment) lines.push('付款方式：' + d.payment);
-      if (d.delivery) lines.push('交货期：' + d.delivery);
-      lines.push('请核对确认，谢谢！');
-    } else {
-      lines = ['Здравствуйте! Отправляю вам проформу-инвойс (PI) № ' + (d.piNo || '') +
-        ' от ' + (d.date || piToday()) + '.'];
-      (d.items || []).forEach((it, i) => lines.push(itemLine(it, i, 'шт')));
-      if (t.freight) lines.push('Доставка (freight): ' + piMoney(t.freight));
-      lines.push('Итого к оплате: ' + piMoney(t.total));
-      if (d.payment) lines.push('Условия оплаты: ' + d.payment);
-      if (d.delivery) lines.push('Срок производства/поставки: ' + d.delivery);
-      lines.push('Пожалуйста, проверьте и подтвердите. Спасибо!');
-    }
+    const T = PI_SUMMARY_TEXT[lang] || PI_SUMMARY_TEXT.ru;
+    const sep = (lang === 'zh') ? '：' : ': ';
+    const itemLine = (it, i) => (i + 1) + ') ' + [it.model, it.spec, it.size].filter(Boolean).join(' ') +
+      ' — ' + (it.qty || 0) + ' ' + T.unit + ' × ' + piMoney(it.price) + ' = ' + piMoney(piNum(it.qty) * piNum(it.price));
+    const lines = [T.hello(d.piNo || '', d.date || piToday())];
+    (d.items || []).forEach((it, i) => lines.push(itemLine(it, i)));
+    if (t.freight) lines.push(T.freight + sep + piMoney(t.freight));
+    lines.push(T.total + sep + piMoney(t.total));
+    if (d.payment) lines.push(T.payment + sep + d.payment);
+    if (d.delivery) lines.push(T.delivery + sep + d.delivery);
+    lines.push(T.close);
     return lines.join('\n');
   }
   const piEsc = (s) => String(s == null ? '' : s)
@@ -4312,7 +4365,7 @@
         if (!validatePi(bar, d)) return;
         const el = getComposer();
         if (!el) { showToast(bar, '先打开一个聊天'); return; }
-        const langName = { ru: '俄文', en: '英文', zh: '中文' }[piSummaryLang(d)];
+        const langName = PI_LANG_NAMES[piSummaryLang(d)] || '俄文';
         if (await setComposerText(el, piSummary(d))) {
           await savePi(bar, d, true);
           togglePiPanel(bar, false);
@@ -4327,17 +4380,24 @@
     document.body.appendChild(panel);
     if (!panel.dataset.dfyCloseBound) {
       panel.dataset.dfyCloseBound = '1';
-      document.addEventListener('pointerdown', (ev) => {
-        if (!panel.classList.contains('dfy-show')) return;
+      const onPiDown = (ev) => {
+        // v5.0.7 代际守卫：旧版残留监听发现新版接管就自注销，绝不再关新面板
+        if (!dfyAlive() || !panel.classList.contains('dfy-show')) return;
         const t = ev.target;
         if (t && t.closest && (t.closest('#dfy-pi') || t.closest('.dfy-pi-btn') || t.closest('.dfy-pi-lang-menu'))) return;
         togglePiPanel(bar, false);
-      }, true);
-      document.addEventListener('keydown', (ev) => {
-        if (ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
+      };
+      document.addEventListener('pointerdown', onPiDown, true);
+      const onPiKey = (ev) => {
+        if (!dfyAlive() || ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
         ev.preventDefault(); ev.stopPropagation();
         togglePiPanel(bar, false);
-      }, true);
+      };
+      document.addEventListener('keydown', onPiKey, true);
+      dfyOnDispose(() => {
+        document.removeEventListener('pointerdown', onPiDown, true);
+        document.removeEventListener('keydown', onPiKey, true);
+      });
     }
     return panel;
   }
