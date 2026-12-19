@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 v5.0.4（大肥鱼）
+// WhatsApp 翻译助手 v5.0.5（大肥鱼）
+// v5.0.5：PI 摘要语言独立可选（俄/英/中，摘要按钮旁选择器，自动记住，
+// 不再跟随 PDF 生成语言）；底部改三行固定布局，PDF 生成语言选择与摘要语言
+// 选择都始终可见，不被挤没。
 // v5.0.4：PI 生成语言改自定义深色下拉（原生 select 展开选项白底白字看不见），
 // 顶部与底部两个选择器全选项深底白字/浅底黑字可读，选中打勾，菜单不被面板裁掉。
 // v5.0.3：PI 底部改两行固定布局，生成语言选择紧挨「生成 PI PDF」且始终可见，
@@ -80,7 +83,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.4';
+  const DFY_VERSION = '5.0.5';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -704,14 +707,15 @@
   #dfy-pi .dfy-pi-totals b{ color:var(--dfy-p-text); font-variant-numeric:tabular-nums; }
   #dfy-pi .dfy-pi-actions{
     display:grid; gap:7px; padding:11px 14px 13px; flex:none;
-    grid-template-columns:auto minmax(0,1fr) auto;
-    grid-template-areas:"primary lang lang" "print summary save";
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    grid-template-areas:"primary lang" "print save" "summary summaryLang";
     border-top:1px solid var(--dfy-p-line);
   }
   #dfy-pi .dfy-pi-primary{ grid-area:primary; }
   #dfy-pi .dfy-pi-lang-quick{ grid-area:lang; }
   #dfy-pi .dfy-pi-print{ grid-area:print; }
   #dfy-pi .dfy-pi-summary-btn{ grid-area:summary; }
+  #dfy-pi .dfy-pi-summary-lang{ grid-area:summaryLang; }
   #dfy-pi .dfy-pi-save-draft{ grid-area:save; }
   #dfy-pi .dfy-pi-actions button{
     appearance:none; padding:8px 14px; border-radius:999px;
@@ -727,20 +731,20 @@
     color:var(--dfy-p-text); border:1px solid var(--dfy-p-line); background:transparent;
   }
   #dfy-pi .dfy-pi-ghost:hover{ background:var(--dfy-p-item-hover); }
-  #dfy-pi .dfy-pi-lang-quick{
+  #dfy-pi .dfy-pi-lang-quick,#dfy-pi .dfy-pi-summary-lang{
     display:flex; flex-direction:row; align-items:center; gap:7px; min-width:0;
     padding:3px 4px 3px 12px; border:1px solid var(--dfy-p-line); border-radius:999px;
     background:var(--dfy-p-input);
     font-size:12px; font-weight:600; color:var(--dfy-p-text); white-space:nowrap;
   }
-  #dfy-pi .dfy-pi-lang-quick select{
+  #dfy-pi .dfy-pi-lang-quick select,#dfy-pi .dfy-pi-summary-lang select{
     flex:1; width:auto; min-width:0; padding:5px 24px 5px 10px; border-radius:999px;
     border:none; background:transparent;
     font-size:12px; font-weight:600; cursor:pointer;
   }
   /* v5.0.4 PI 生成语言自定义下拉：原生 select 选项在深色下白底白字看不见，改深色菜单 */
   #dfy-pi .dfy-pi-lang-dd{ position:relative; flex:1; min-width:0; width:100%; }
-  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-dd{ width:auto; }
+  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-dd,#dfy-pi .dfy-pi-summary-lang .dfy-pi-lang-dd{ width:auto; }
   #dfy-pi .dfy-pi-lang-trigger{
     appearance:none; box-sizing:border-box; width:100%; display:flex; align-items:center; gap:6px;
     border:1px solid var(--dfy-p-line); background:var(--dfy-p-input); color:var(--dfy-p-text);
@@ -752,7 +756,7 @@
   #dfy-pi .dfy-pi-lang-trigger .dfy-pi-lang-cur{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #dfy-pi .dfy-pi-lang-trigger .dfy-pi-lang-caret{ flex:none; font-size:9px; opacity:.65; transition:transform .2s ease; }
   #dfy-pi .dfy-pi-lang-dd.dfy-open .dfy-pi-lang-caret{ transform:rotate(180deg); }
-  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-trigger{
+  #dfy-pi .dfy-pi-lang-quick .dfy-pi-lang-trigger,#dfy-pi .dfy-pi-summary-lang .dfy-pi-lang-trigger{
     padding:5px 10px; border:none; border-radius:999px; background:transparent;
     font-size:12px; font-weight:600;
   }
@@ -800,7 +804,7 @@
     transition:background .18s ease, color .18s ease;
   }
   #dfy-pi .dfy-pi-hitem button:hover{ background:var(--dfy-p-item-hover); color:var(--dfy-p-text); }
-  @media (max-width:560px){ #dfy-pi .dfy-pi-actions{ grid-template-columns:auto minmax(0,1fr); grid-template-areas:"primary lang" "print summary" "save save"; }
+  @media (max-width:560px){ #dfy-pi .dfy-pi-actions{ grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"primary lang" "print save" "summary summaryLang"; }
     #dfy-pi .dfy-pi-grid{ grid-template-columns:1fr; }
     #dfy-pi .dfy-pi-item{ grid-template-columns:1fr 1fr 26px; } }
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -3295,6 +3299,8 @@
     return upper ? v.toUpperCase() : v;
   };
   const piSummaryLang = (d) => {
+    // v5.0.5 摘要语言独立可选（ru/en/zh），没选过才按 PDF 生成语言推导
+    if (d && ['ru', 'en', 'zh'].includes(d.summaryLang)) return d.summaryLang;
     const m = piLangMode(d);
     return m === 'en' ? 'en' : (m === 'zh-en' ? 'zh' : 'ru');
   };
@@ -3382,13 +3388,18 @@
   const PI_LANG_OPTIONS = [['en', 'English only · 纯英文', '纯英文 EN'], ['ru', 'Русский · 纯俄文', '纯俄文 RU'],
     ['en-ru', 'English + Русский · 英俄双语', '英俄 EN+RU'], ['zh-en', '中文 + English · 中英双语', '中英 ZH+EN'],
     ['zh-ru', '中文 + Русский · 中俄双语', '中俄 ZH+RU']];
-  function piLangSelect(short) {
+  const PI_SUMMARY_LANG_OPTIONS = [['ru', 'Русский · 俄文', '俄文 RU'], ['en', 'English · 英文', '英文 EN'],
+    ['zh', '中文', '中文 ZH']];
+  function piLangSelect(short, kind) {
+    const isSummary = kind === 'summaryLang';
+    const OPTIONS = isSummary ? PI_SUMMARY_LANG_OPTIONS : PI_LANG_OPTIONS;
+    const fallback = isSummary ? 'ru' : 'en-ru';
     // v5.0.4 自定义下拉（原生 select 展开选项白底白字看不见）；对外仍是 .value 读写，
     // collectPi/fillPiForm/双向同步逻辑不变。菜单 fixed 定位不被面板 overflow 裁掉。
     const wrap = document.createElement('div');
     wrap.className = 'dfy-pi-lang-dd';
-    wrap.dataset.dfyPi = 'lang';
-    wrap.title = '生成语言（PDF/打印/摘要，自动记住）';
+    wrap.dataset.dfyPi = isSummary ? 'summaryLang' : 'lang';
+    wrap.title = isSummary ? '摘要语言（填入输入框的摘要用哪种语言，自动记住）' : '生成语言（PDF/打印，自动记住）';
     const trigger = document.createElement('button');
     trigger.type = 'button'; trigger.className = 'dfy-pi-lang-trigger';
     trigger.setAttribute('aria-haspopup', 'listbox');
@@ -3398,9 +3409,9 @@
     trigger.append(cur, caret);
     const menu = document.createElement('div');
     menu.className = 'dfy-pi-lang-menu'; menu.setAttribute('role', 'listbox');
-    let value = 'en-ru';
+    let value = fallback;
     const paint = () => {
-      const opt = PI_LANG_OPTIONS.find(([v]) => v === value) || PI_LANG_OPTIONS[2];
+      const opt = OPTIONS.find(([v]) => v === value) || OPTIONS.find(([v]) => v === fallback) || OPTIONS[0];
       cur.textContent = short ? opt[2] : opt[1];
       menu.querySelectorAll('.dfy-pi-lang-opt').forEach((o) => {
         const on = o.dataset.lang === value;
@@ -3419,7 +3430,7 @@
       // 下方放不下就向上展开（底部快捷选择在面板最底，必须向上）
       menu.style.top = Math.round(r.bottom + 6 + mh <= window.innerHeight - 6 ? r.bottom + 6 : Math.max(6, r.top - mh - 6)) + 'px';
     };
-    PI_LANG_OPTIONS.forEach(([v, t, s]) => {
+    OPTIONS.forEach(([v, t, s]) => {
       const o = document.createElement('button');
       o.type = 'button'; o.className = 'dfy-pi-lang-opt'; o.dataset.lang = v;
       o.setAttribute('role', 'option');
@@ -3429,11 +3440,12 @@
       o.onclick = async (ev) => {
         ev.preventDefault(); ev.stopPropagation();
         value = v; paint(); close();
-        // 顶部选择与「生成 PI PDF」旁的快捷选择双向同步
-        document.querySelectorAll('#dfy-pi [data-dfy-pi="lang"]').forEach((el) => { el.value = value; });
+        // 同类选择器双向同步（PDF 生成语言顶部/底部；摘要语言独立）
+        document.querySelectorAll('#dfy-pi [data-dfy-pi="' + wrap.dataset.dfyPi + '"]')
+          .forEach((el) => { el.value = value; });
         updatePiSummaryBtn();
         await ensurePiData();
-        dfyPiSettings.lang = value;
+        dfyPiSettings[wrap.dataset.dfyPi] = value;
         dfyStore.save('dfyPiSettingsV1', dfyPiSettings);
       };
       menu.appendChild(o);
@@ -3460,7 +3472,7 @@
     wrap.append(trigger, menu);
     Object.defineProperty(wrap, 'value', {
       get: () => value,
-      set: (v) => { value = PI_LANG_OPTIONS.some(([x]) => x === v) ? v : 'en-ru'; paint(); },
+      set: (v) => { value = OPTIONS.some(([x]) => x === v) ? v : fallback; paint(); },
     });
     paint();
     return wrap;
@@ -3468,7 +3480,7 @@
   function piLangField() {
     const lab = document.createElement('label');
     lab.className = 'dfy-pi-wide';
-    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印/摘要，自动记住）'));
+    lab.appendChild(document.createTextNode('生成语言 Language（PDF/打印，自动记住）'));
     lab.appendChild(piLangSelect(false));
     return lab;
   }
@@ -3480,13 +3492,22 @@
     lab.appendChild(piLangSelect(true));
     return lab;
   }
+  // v5.0.5：摘要按钮旁的摘要语言选择（俄/英/中），与 PDF 生成语言互不影响
+  function piSummaryLangQuick() {
+    const lab = document.createElement('label');
+    lab.className = 'dfy-pi-summary-lang';
+    lab.appendChild(document.createTextNode('摘要语言'));
+    lab.appendChild(piLangSelect(true, 'summaryLang'));
+    return lab;
+  }
   function updatePiSummaryBtn() {
     const panel = document.getElementById('dfy-pi');
     if (!panel) return;
-    const sel = panel.querySelector('[data-dfy-pi="lang"]');
+    const sel = panel.querySelector('[data-dfy-pi="summaryLang"]');
+    const langSel = panel.querySelector('[data-dfy-pi="lang"]');
     const btn = panel.querySelector('.dfy-pi-summary-btn');
-    if (!sel || !btn) return;
-    const lang = piSummaryLang({ lang: sel.value });
+    if (!btn || (!sel && !langSel)) return;
+    const lang = piSummaryLang({ summaryLang: sel && sel.value, lang: langSel && langSel.value });
     btn.textContent = { ru: '俄文摘要填入输入框', en: '英文摘要填入输入框', zh: '中文摘要填入输入框' }[lang];
   }
   function resizeImageFile(file) {
@@ -3606,6 +3627,9 @@
   function fillPiForm(d) {
     migratePiContacts(d);
     if (!PI_LANGS[d.lang]) d.lang = (dfyPiSettings && PI_LANGS[dfyPiSettings.lang]) ? dfyPiSettings.lang : 'en-ru';
+    if (!['ru', 'en', 'zh'].includes(d.summaryLang))
+      d.summaryLang = (dfyPiSettings && ['ru', 'en', 'zh'].includes(dfyPiSettings.summaryLang))
+        ? dfyPiSettings.summaryLang : piSummaryLang(d);
     const panel = document.getElementById('dfy-pi');
     if (!panel) return;
     panel.querySelectorAll('[data-dfy-pi]').forEach((el) => { el.value = d[el.dataset.dfyPi] || ''; });
@@ -4077,7 +4101,7 @@
     // 卖家/银行/付款/交期存为模板，下次打开自动带出
     ['sellerCompany', 'sellerPhone', 'sellerWhatsApp', 'sellerEmail', 'sellerAddress',
      'bankBeneficiary', 'bankName', 'bankAccount',
-     'bankSwift', 'payment', 'delivery', 'lang'].forEach((k) => { dfyPiSettings[k] = d[k] || ''; });
+     'bankSwift', 'payment', 'delivery', 'lang', 'summaryLang'].forEach((k) => { dfyPiSettings[k] = d[k] || ''; });
     const today = piToday().replace(/-/g, '');
     const m = String(d.piNo || '').match(/-(\d+)$/);
     if (m && String(d.piNo).includes(today)) {
@@ -4265,6 +4289,7 @@
           el.focus();
         } else showToast(bar, '没写进输入框，请重试');
       }),
+      piSummaryLangQuick(),
       mkAct('保存草稿', 'dfy-pi-ghost dfy-pi-save-draft', async () => { await savePi(bar, collectPi(), false); }),
     );
     panel.append(head, scroll, history, actions);
