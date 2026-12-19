@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.9.2
+// @version      4.9.3
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.9.2（大肥鱼）
+// WhatsApp 翻译助手 v4.9.3（大肥鱼）
+// v4.9.3：去掉固定环境光晕（左右绿/蓝漫溢+彩色外发光+表面 tint 全撤，
+// 环境色采样停用）；只留鼠标经过的光随指动 + 点击按钮涟漪。
 // v4.9.2：华为沉浸光感=光随指动（鼠标经过工具栏/按钮有柔光平滑跟随）
 // + 点击按钮触点光晕涟漪扩散。
 // v4.9.1：沉浸光感按公开做法重做（Apple liquid glass 分层：tint+blur/saturate/
@@ -66,7 +68,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.2';
+  const DFY_VERSION = '4.9.3';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1518,6 +1520,47 @@
   }
   #dfy-toolbar .dfy-settings-pop,#dfy-toolbar .dfy-lang-menu{
     border-color:transparent !important;
+  }
+
+  /* ===== v4.9.3 去固定光：环境光晕全撤，只留光随指动+点击涟漪 =====
+     固定绿/蓝漫溢（::before）、彩色外发光、表面左右 tint、指针停留
+     高光全部去掉；工具栏回归中性通透玻璃。鼠标经过才有光跟随，
+     移开熄灭；点击按钮涟漪保留。 */
+  #dfy-toolbar::before{ display:none !important; content:none !important;
+    background:none !important; opacity:0 !important; animation:none !important; }
+  #dfy-toolbar::after{ display:none !important; content:none !important;
+    background:none !important; opacity:0 !important; animation:none !important; }
+  #dfy-toolbar{
+    background:
+      linear-gradient(115deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%),
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.02) 45%, rgba(0,0,0,.08)),
+      rgba(19,23,27,var(--dfy-alpha,.44)) !important;
+    box-shadow:
+      inset 0 -14px 22px rgba(0,0,0,.14),
+      0 18px 44px rgba(0,0,0,.34), 0 4px 14px rgba(0,0,0,.20) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      linear-gradient(115deg, rgba(255,255,255,.40), rgba(255,255,255,0) 42%),
+      linear-gradient(180deg, rgba(255,255,255,.36), rgba(255,255,255,.10) 45%, rgba(0,0,0,.03)),
+      rgba(244,247,250,var(--dfy-alpha-l,.47)) !important;
+    box-shadow:
+      inset 0 -12px 20px rgba(31,38,52,.07),
+      0 18px 44px rgba(31,38,52,.18), 0 4px 14px rgba(31,38,52,.10) !important;
+  }
+  /* 跟随光改中性白光（去掉绿色环境色那层），只在鼠标经过时出现 */
+  #dfy-toolbar .dfy-light-spot{
+    background:radial-gradient(210px circle at var(--dfy-px) var(--dfy-py),
+      rgba(255,255,255,.34), rgba(255,255,255,.12) 42%, rgba(255,255,255,0) 70%) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-light-spot{
+    background:radial-gradient(210px circle at var(--dfy-px) var(--dfy-py),
+      rgba(255,255,255,.80), rgba(255,255,255,.30) 42%, rgba(255,255,255,0) 70%) !important;
+  }
+  #dfy-toolbar button:not(.dfy-lang-opt):active{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),
+      inset 0 0 18px rgba(255,255,255,.35),
+      0 0 22px rgba(255,255,255,.38) !important;
   }
 
 
@@ -4589,7 +4632,7 @@
     bar.append(langWrap, btnGo, dfyDivider(), btnPhrase, btnPi, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
-    attachAmbient(bar);
+    /* v4.9.3 固定环境光已撤：不再采样环境色，只留光随指动+涟漪 */
     attachPointerLight(bar);
     document.body.appendChild(bar);
     positionToolbar(bar);
