@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.9.1
+// @version      4.9.2
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.9.1（大肥鱼）
+// WhatsApp 翻译助手 v4.9.2（大肥鱼）
+// v4.9.2：华为沉浸光感=光随指动（鼠标经过工具栏/按钮有柔光平滑跟随）
+// + 点击按钮触点光晕涟漪扩散。
 // v4.9.1：沉浸光感按公开做法重做（Apple liquid glass 分层：tint+blur/saturate/
 // brightness+不对称镜面边+斜向 sheen；HarmonyOS：材质分级 THIN/ULTRA_THICK、
 // 环境色漫溢、边缘流光、触点光晕）——修 v4.9 采样深色背景导致光晕近黑看不见：
@@ -64,7 +66,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.1';
+  const DFY_VERSION = '4.9.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1434,6 +1436,69 @@
   }
   #dfy-toolbar[data-dfy-theme="light"]::before{ opacity:.72 !important; }
   /* PI/话术 ULTRA_THICK 实色可读不变（上方 v4.8 规则继续生效） */
+
+  /* ===== v4.9.2 华为沉浸光感：光随指动 + 按压触点光晕 =====
+     鼠标经过工具栏：一团柔光在玻璃表面平滑跟随指针（JS 惯性插值，
+     不是跳变），经过哪个按钮哪个按钮被照亮；移开光慢慢熄灭。
+     点击按钮：触点处光晕涟漪扩散 + 按压发光。无色散、无彩虹。 */
+  #dfy-toolbar{ --dfy-px:50%; --dfy-py:50%; --dfy-light-o:0; }
+  #dfy-toolbar .dfy-light-spot{
+    position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:4;
+    opacity:var(--dfy-light-o); transition:opacity .38s ease;
+    background:
+      radial-gradient(190px circle at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.34), rgba(255,255,255,.13) 38%, rgba(255,255,255,0) 68%),
+      radial-gradient(320px circle at var(--dfy-px) var(--dfy-py),
+        var(--dfy-amb-l-soft,rgba(37,211,102,.20)), rgba(0,0,0,0) 70%);
+    mix-blend-mode:screen;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-light-spot{
+    mix-blend-mode:normal;
+    background:
+      radial-gradient(190px circle at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.75), rgba(255,255,255,.28) 38%, rgba(255,255,255,0) 68%),
+      radial-gradient(320px circle at var(--dfy-px) var(--dfy-py),
+        var(--dfy-amb-r-soft,rgba(64,156,255,.18)), rgba(0,0,0,0) 70%);
+  }
+  /* 每个按钮被光照到：悬停透光（光心跟随指针在按钮内的位置） */
+  #dfy-toolbar button:not(.dfy-lang-opt){
+    position:relative; overflow:hidden;
+  }
+  #dfy-toolbar button:not(.dfy-lang-opt)::after{
+    content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:1;
+    background:radial-gradient(90px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.55), rgba(255,255,255,.18) 45%, rgba(255,255,255,0) 72%) !important;
+    opacity:0; transition:opacity .25s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] button:not(.dfy-lang-opt)::after{
+    background:radial-gradient(90px circle at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.95), rgba(255,255,255,.35) 45%, rgba(255,255,255,0) 72%) !important;
+  }
+  #dfy-toolbar button:not(.dfy-lang-opt):hover::after{ opacity:1 !important; }
+  /* 按压发光：点下去按钮整体亮起 + 外溢柔光 */
+  #dfy-toolbar button:not(.dfy-lang-opt):active{
+    filter:brightness(1.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),
+      inset 0 0 18px rgba(255,255,255,.35),
+      0 0 22px rgba(255,255,255,.38), 0 0 34px var(--dfy-amb-l-soft,rgba(37,211,102,.20)) !important;
+  }
+  /* 触点涟漪：从点击处扩散的光晕 */
+  @keyframes dfyRipple{
+    0%{ transform:translate(-50%,-50%) scale(.15); opacity:.95; }
+    55%{ opacity:.55; }
+    100%{ transform:translate(-50%,-50%) scale(2.6); opacity:0; }
+  }
+  #dfy-toolbar .dfy-ripple{
+    position:absolute; border-radius:50%; pointer-events:none; z-index:2;
+    background:radial-gradient(circle,
+      rgba(255,255,255,.85), rgba(255,255,255,.38) 42%, rgba(255,255,255,0) 70%);
+    animation:dfyRipple .58s cubic-bezier(.22,.61,.36,1) forwards;
+  }
+  @media (prefers-reduced-motion: reduce){
+    #dfy-toolbar .dfy-light-spot{ transition:none; }
+    #dfy-toolbar .dfy-ripple{ animation-duration:.01s; }
+  }
+
 
 
 
@@ -4046,6 +4111,59 @@
     });
   }
 
+
+  // v4.9.2 华为沉浸光感：光随指动 + 按压触点光晕。
+  // 鼠标经过工具栏，柔光以惯性平滑跟随指针（lerp 插值，不跳变）；
+  // 点击任意按钮，触点处光晕涟漪扩散。移开工具栏光慢慢熄灭。
+  function attachPointerLight(bar) {
+    const spot = document.createElement('div');
+    spot.className = 'dfy-light-spot';
+    spot.setAttribute('aria-hidden', 'true');
+    bar.prepend(spot);
+    const reduced = window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let tx = 0, ty = 0, cx = 0, cy = 0, raf = 0, inside = false, seeded = false;
+    const step = () => {
+      raf = 0;
+      const k = reduced ? 1 : 0.20; // 惯性：光追着指针走，有拖尾柔感
+      cx += (tx - cx) * k; cy += (ty - cy) * k;
+      bar.style.setProperty('--dfy-px', cx.toFixed(1) + 'px');
+      bar.style.setProperty('--dfy-py', cy.toFixed(1) + 'px');
+      if (inside && (Math.abs(tx - cx) > 0.4 || Math.abs(ty - cy) > 0.4)) {
+        raf = requestAnimationFrame(step);
+      }
+    };
+    const kick = () => { if (!raf) raf = requestAnimationFrame(step); };
+    bar.addEventListener('pointermove', (e) => {
+      const r = bar.getBoundingClientRect();
+      tx = e.clientX - r.left; ty = e.clientY - r.top;
+      if (!seeded) { cx = tx; cy = ty; seeded = true; }
+      inside = true;
+      bar.style.setProperty('--dfy-light-o', '1');
+      kick();
+    });
+    bar.addEventListener('pointerleave', () => {
+      inside = false; seeded = false;
+      bar.style.setProperty('--dfy-light-o', '0');
+    });
+    // 点击触点光晕涟漪（捕获阶段，按钮自身逻辑不受影响）
+    bar.addEventListener('pointerdown', (e) => {
+      const btn = e.target && e.target.closest &&
+        e.target.closest('button:not(.dfy-lang-opt)');
+      if (!btn || !bar.contains(btn)) return;
+      const r = btn.getBoundingClientRect();
+      const d = Math.max(r.width, r.height) * 1.35;
+      const rip = document.createElement('span');
+      rip.className = 'dfy-ripple';
+      rip.style.width = rip.style.height = d.toFixed(0) + 'px';
+      rip.style.left = (e.clientX - r.left).toFixed(1) + 'px';
+      rip.style.top = (e.clientY - r.top).toFixed(1) + 'px';
+      btn.appendChild(rip);
+      rip.addEventListener('animationend', () => rip.remove());
+      setTimeout(() => rip.remove(), 900);
+    }, true);
+  }
+
   function attachLens(bar) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0;
@@ -4444,6 +4562,7 @@
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     attachAmbient(bar);
+    attachPointerLight(bar);
     document.body.appendChild(bar);
     positionToolbar(bar);
     paintUpdateBtn();
