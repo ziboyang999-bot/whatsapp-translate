@@ -1,4 +1,6 @@
-// WhatsApp 翻译助手 v5.0.1（大肥鱼）
+// WhatsApp 翻译助手 v5.0.2（大肥鱼）
+// v5.0.2：彻底关自动查更新（只手动点才查）；按钮永不自动显示「更新 vX」，
+// 孤儿旧脚本重绘更新提示会被守卫立刻改回「检查更新」，更新提示循环绝迹。
 // v5.0.1：根治更新提示循环——扩展重载后旧 content 成孤儿脚本，其定时扫描会
 // 重建/重绘旧工具栏的「更新 vX」按钮。加 DOM 代际令牌：新版注入写代际，
 // 旧版每次扫描/绘制前发现代际已换就自 teardown，绝不再碰工具栏；
@@ -74,7 +76,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.1';
+  const DFY_VERSION = '5.0.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -4259,14 +4261,10 @@
       btn.disabled = true;
       setUpdateBtnLabel(btn, '检查中…');
       btn.title = '正在多线路检查新版…';
-    } else if (dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) {
-      btn.classList.remove('dfy-checking'); btn.classList.add('dfy-has-new');
-      setUpdateBtnLabel(btn, '更新 v' + dfyUpdateInfo.latest);
-      btn.title = '有新版 v' + dfyUpdateInfo.latest + (dfyUpdateInfo.notes ? '：' + dfyUpdateInfo.notes : '') + '。点一下自动下载覆盖（旧版会备份），进度显示在按钮里';
     } else {
       btn.classList.remove('dfy-checking', 'dfy-has-new');
       setUpdateBtnLabel(btn, '检查更新');
-      btn.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一天一次';
+      btn.title = '点一下检查新版，有新版直接更新（只点一遍）；不自动检查';
     }
   }
   let dfyCheckPromise = null;
@@ -4319,12 +4317,8 @@
   }
   async function checkForUpdate(manual) {
     if (!dfyAlive()) return null;
-    // 自动查每天最多一次（手动点「检查更新」随时可查，并重置每日计时）
-    try {
-      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
-      if (!manual && Date.now() - last < 24 * 60 * 60 * 1000) return null;
-      localStorage.setItem('dfyLastUpdateCheck', String(Date.now()));
-    } catch (e) { /* ignore */ }
+    if (!manual) return null; // v5.0.2：彻底不自动查，只手动点才查
+    try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
     const bar = document.getElementById('dfy-toolbar');
     if (manual && bar) {
       showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
@@ -4338,13 +4332,6 @@
     catch (e) { r = { error: classifyHelperError(e) }; }
     dfyChecking = false; paintUpdateBtn();
     if (manual) toastCheckResult(bar, r);
-    else if (r && r.hasNew && bar) {
-      const key = 'dfyUpdateToasted-' + r.latest;
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, '1');
-        showToast(bar, '翻译助手有新版 v' + r.latest + '，点工具栏更新按钮即可');
-      }
-    }
     return r;
   }
   // v4.5.1：不再弹单独进度卡，进度只显示在工具栏更新按钮里
@@ -4864,7 +4851,7 @@
     btnUpdate.type = 'button';
     btnUpdate.className = 'dfy-update-btn';
     btnUpdate.innerHTML = '<span class="dfy-upd-fillbar"></span><span class="dfy-upd-label">检查更新</span>';
-    btnUpdate.title = '点一下检查新版，有新版直接更新（只点一遍）；自动检查一天一次';
+    btnUpdate.title = '点一下检查新版，有新版直接更新（只点一遍）；不自动检查';
     btnUpdate.onclick = async () => {
       // v4.9.8 只点一遍：已知有新版直接装；不知道就先查，查到新版
       // 在同一次点击里直接装，不再等按钮变成「更新 vX」点第二遍
@@ -5033,18 +5020,20 @@
   dfyOnDispose(() => clearInterval(dfyScanTimer));
   dfyOnDispose(() => { if (timer) clearTimeout(timer); });
   scan();
-  // v4.9.2：自动查更新每天最多一次（距上次满24小时才查），手动点「检查更新」随时可查。
-  const dfyDailyCheck = () => {
-    let delay = 1500;
-    try {
-      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
-      delay = Math.max(1500, last + 24 * 60 * 60 * 1000 - Date.now());
-    } catch (e) { /* ignore */ }
-    const t = setTimeout(() => { checkForUpdate(false); dfyDailyCheck(); },
-      Math.min(delay, 2147483647));
-    dfyOnDispose(() => clearTimeout(t));
-  };
-  dfyDailyCheck();
+  // v5.0.2：不自动查更新，只手动点「检查更新」才查。
+  // v5.0.2 孤儿守卫：旧版残留脚本若把按钮重绘成「更新 vX」或重建旧工具栏，
+  // 立刻改回「检查更新」/拆掉重建，更新提示永不循环出现。
+  const dfyGuardTimer = setInterval(() => {
+    if (!dfyAlive()) { clearInterval(dfyGuardTimer); return; }
+    const bar = document.getElementById('dfy-toolbar');
+    if (!bar) return;
+    if (bar.dataset.dfyV !== DFY_VERSION) { bar.remove(); ensureToolbar(); return; }
+    if (!dfyUpdating && !dfyChecking) {
+      const label = bar.querySelector('.dfy-update-btn .dfy-upd-label');
+      if (label && /^更新 v/.test(label.textContent || '')) paintUpdateBtn();
+    }
+  }, 700);
+  dfyOnDispose(() => clearInterval(dfyGuardTimer));
   // teardown：更新重注入新版前由新版调用，停掉本版一切后台活动并删 UI（译文块保留给新版接管）
   window.__dfyWaTranslateCleanup = () => {
     dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
