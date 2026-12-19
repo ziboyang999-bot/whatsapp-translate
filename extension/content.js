@@ -1,5 +1,5 @@
-// WhatsApp 翻译助手 v4.8.2（大肥鱼）
-// v4.8.2：华为沉浸光感加回——均匀宽幅环境光晕（左右对称冷/暖双光源+中央柔光、
+// WhatsApp 翻译助手 v4.9.0（大肥鱼）
+// v4.9.0：华为沉浸光感加回——均匀宽幅环境光晕（左右对称冷/暖双光源+中央柔光、
 // 大 blur 无热点不跟随指针、无彩虹）+ 工具栏外发光；面板实色不变。
 // v4.8.1：实时折射保留但零彩虹——单通道位移（无 RGB 分通道）、低强度 scale≈2.4
 // （最大采样偏移≈1.2px）+ 磨砂 blur 柔化 + 低饱和；绿色气泡背景模拟验证无色边。
@@ -48,7 +48,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.8.2';
+  const DFY_VERSION = '4.9.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1239,7 +1239,7 @@
   }
   #dfy-toast{ background:rgba(26,26,30,.97) !important; color:#ffffff !important; }
 
-  /* ===== v4.8.2 华为沉浸光感加回：均匀宽幅环境光晕 =====
+  /* ===== v4.9.0 华为沉浸光感加回：均匀宽幅环境光晕 =====
      光从工具栏向外溢出：左右对称双光源（冷蓝灰/暖白，极低饱和）+ 中央柔光，
      大范围 blur 抹平，无单点热点、不跟随指针、无彩虹；缓慢呼吸。
      面板保持实色（上方规则不变），折射仍只作用于工具栏。 */
@@ -1281,6 +1281,68 @@
   @media (prefers-reduced-motion: reduce){
     #dfy-toolbar::before{ animation:none !important; }
   }
+
+  /* ===== v4.9.0 华为沉浸光感（按 HarmonyOS 原理重做）=====
+     不是大白光晕：①环境色提取——JS 采样工具栏周围内容色（气泡/背景），
+     光晕颜色随内容变、向外漫溢；②边缘流光——光沿玻璃 rim 流动勾勒层次；
+     ③光随指动——指针处柔光牵引；④材质分级——工具栏 THIN 通透，
+     PI/话术 ULTRA_THICK 实色可读（上方规则不变）。零彩虹、无热点白斑。 */
+  @property --dfy-ang { syntax:"<angle>"; initial-value:0deg; inherits:false; }
+  #dfy-toolbar{
+    --dfy-amb-l:rgba(64,196,140,.42); --dfy-amb-r:rgba(96,150,235,.36);
+    --dfy-amb-c:rgba(210,226,245,.20);
+    background:
+      radial-gradient(340px 120px at var(--dfy-lx,50%) var(--dfy-ly,-60%), rgba(255,255,255,.13), rgba(255,255,255,0) 70%),
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 45%, rgba(0,0,0,.06)),
+      rgba(24,26,30,var(--dfy-alpha,.58)) !important;
+    border:1px solid rgba(255,255,255,.16) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.40),
+      inset 0 -1px 0 rgba(0,0,0,.22),
+      0 16px 40px rgba(0,0,0,.34), 0 3px 10px rgba(0,0,0,.20),
+      0 6px 42px -6px var(--dfy-amb-l), 0 6px 42px -6px var(--dfy-amb-r) !important;
+    transition:--dfy-amb-l 1.2s ease, --dfy-amb-r 1.2s ease;
+  }
+  #dfy-toolbar::before{
+    content:"" !important; position:absolute !important; z-index:-1 !important;
+    inset:-58px -52px !important; border-radius:999px !important;
+    filter:blur(38px) saturate(130%) !important; pointer-events:none !important;
+    opacity:.85 !important; mix-blend-mode:screen !important;
+    background:
+      radial-gradient(52% 150% at 18% 50%, var(--dfy-amb-l), transparent 72%),
+      radial-gradient(52% 150% at 82% 50%, var(--dfy-amb-r), transparent 72%),
+      radial-gradient(66% 130% at 50% 50%, var(--dfy-amb-c), transparent 78%) !important;
+    animation:dfyAmbient 9s ease-in-out infinite alternate !important;
+  }
+  @keyframes dfyAmbient{ from{transform:scale(1);opacity:.72} to{transform:scale(1.045,1.10);opacity:.92} }
+  /* 边缘流光 rim：conic 光沿边框流动，只亮边、不糊面 */
+  #dfy-toolbar::after{
+    content:"" !important; position:absolute !important; inset:0 !important;
+    border-radius:inherit !important; padding:1px !important; pointer-events:none !important;
+    background:conic-gradient(from var(--dfy-ang) at 50% 50%,
+      rgba(255,255,255,.05), var(--dfy-amb-l) 18%, rgba(255,255,255,.55) 30%,
+      rgba(255,255,255,.05) 46%, var(--dfy-amb-r) 66%, rgba(255,255,255,.42) 80%,
+      rgba(255,255,255,.05)) !important;
+    -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0) !important;
+    -webkit-mask-composite:xor !important; mask-composite:exclude !important;
+    animation:dfyRim 14s linear infinite !important; opacity:.85 !important;
+  }
+  @keyframes dfyRim{ to{ --dfy-ang:360deg; } }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      radial-gradient(340px 120px at var(--dfy-lx,50%) var(--dfy-ly,-60%), rgba(255,255,255,.55), rgba(255,255,255,0) 70%),
+      linear-gradient(180deg, rgba(255,255,255,.42), rgba(255,255,255,.14) 45%, rgba(0,0,0,.02)),
+      rgba(246,248,250,var(--dfy-alpha-l,.60)) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(0,0,0,.06),
+      0 16px 40px rgba(31,38,52,.18), 0 3px 10px rgba(31,38,52,.10),
+      0 6px 42px -6px var(--dfy-amb-l), 0 6px 42px -6px var(--dfy-amb-r) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]::before{ mix-blend-mode:normal !important; opacity:.65 !important; }
+  @media (prefers-reduced-motion: reduce){
+    #dfy-toolbar::before,#dfy-toolbar::after{ animation:none !important; }
+  }
+
 
 
 `;
@@ -3559,8 +3621,19 @@
   // ---------- v3.8 自动更新 ----------
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
+  // v4.9.0 降级循环修复：原地更新后 getManifest() 可能仍是旧版缓存，
+  // 与代码内 DFY_VERSION 取较大者，绝不把 <=当前 的版本当新版显示。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return DFY_VERSION; }
+    let mv = '';
+    try { mv = chrome.runtime.getManifest().version || ''; } catch (e) {}
+    const cmp = (a, b) => {
+      const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
+      const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++)
+        if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+      return 0;
+    };
+    return cmp(DFY_VERSION, mv) >= 0 ? DFY_VERSION : mv;
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   let dfyUpdating = false;
@@ -3640,7 +3713,11 @@
       if (!r || !r.update) {
         return { error: '语音助手版本太旧（v' + (helperVer || '未知') + '），不支持新版查更新', helperVer };
       }
-      dfyUpdateInfo = (u.configured && u.latest) ? { latest: u.latest, notes: u.notes || '' } : null;
+      // 清旧清单缓存：latest <= 当前一律丢弃（防降级循环），并清已提示标记
+      dfyUpdateInfo = (u.configured && u.latest && verNewer(u.latest, DFY_OWN_VERSION))
+        ? { latest: u.latest, notes: u.notes || '' } : null;
+      try { Object.keys(sessionStorage).filter((k) => k.startsWith('dfyUpdateToasted-'))
+        .forEach((k) => { if (!verNewer(k.slice(17), DFY_OWN_VERSION)) sessionStorage.removeItem(k); }); } catch (e) {}
       paintUpdateBtn();
       const hasNew = !!(dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION));
       return { hasNew, latest: dfyUpdateInfo && dfyUpdateInfo.latest,
@@ -3689,6 +3766,7 @@
     const t0 = Date.now();
     let helperPct = 0, finished = false;
     // 本地兜底进度：旧助手没 /update/status、或线路慢，也每秒动起来（封顶 90%，完成才 100%）
+    let iv = 0;
     const tick = () => {
       if (finished) return;
       const waited = Math.round((Date.now() - t0) / 1000);
@@ -3773,6 +3851,53 @@
 
   // 苹果玻璃放大镜：指针越靠近按钮中心，按钮鼓得越大（透镜感），邻居轻微跟随；
   // 镜面高光位置经 CSS 变量跟随指针。纯 transform，不引起布局跳动。
+
+  // v4.9.0 沉浸光环境色提取：采样工具栏左右上方内容（气泡/图片/背景）的
+  // 主色，光晕随内容变色漫溢——华为沉浸光感的核心，不是固定白光晕。
+  function attachAmbient(bar) {
+    const parse = (str) => {
+      const m = (str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!m || (m[4] !== undefined && +m[4] < 0.25)) return null;
+      return [+m[1], +m[2], +m[3]];
+    };
+    const sat = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b);
+    const sample = (x, y) => {
+      let best = null, bestScore = -1;
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (bar.contains(el) || el === bar) continue;
+        const col = parse(getComputedStyle(el).backgroundColor);
+        if (!col) continue;
+        const score = sat(col) + 18; // 优先有色内容（绿气泡等），无色背景兜底
+        if (score > bestScore) { bestScore = score; best = col; }
+        if (sat(col) > 46) break;
+      }
+      return best;
+    };
+    const boost = ([r, g, b], a) => {
+      const mx = Math.max(r, g, b, 1), k = Math.min(1.55, 205 / mx);
+      const c = [r, g, b].map((v) => Math.min(255, Math.round(v * k)));
+      return 'rgba(' + c.join(',') + ',' + a + ')';
+    };
+    let iv = 0;
+    const tick = () => {
+      if (!bar.isConnected) { clearInterval(iv); return; }
+      const r = bar.getBoundingClientRect();
+      if (!r.width) return;
+      const y = Math.max(8, r.top - 34);
+      const L = sample(r.left + r.width * 0.22, y) || sample(r.left + 30, r.top - 90);
+      const R = sample(r.left + r.width * 0.78, y) || sample(r.right - 30, r.top - 90);
+      if (L) bar.style.setProperty('--dfy-amb-l', boost(L, .40));
+      if (R) bar.style.setProperty('--dfy-amb-r', boost(R, .36));
+    };
+    tick();
+    iv = setInterval(tick, 2600);
+    bar.addEventListener('pointermove', (e) => { // 光随指动
+      const r = bar.getBoundingClientRect();
+      bar.style.setProperty('--dfy-lx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+      bar.style.setProperty('--dfy-ly', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
+    });
+  }
+
   function attachLens(bar) {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0;
@@ -4170,6 +4295,7 @@
     bar.append(langWrap, btnGo, dfyDivider(), btnPhrase, btnPi, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
+    attachAmbient(bar);
     document.body.appendChild(bar);
     positionToolbar(bar);
     paintUpdateBtn();

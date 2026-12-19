@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "4.8.2"
+VERSION = "4.9.0"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -488,15 +488,22 @@ def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
             "Cache-Control": "no-cache, no-store, max-age=0",
             "Pragma": "no-cache"})
         chunks, got = [], 0
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            while True:  # 分块读：timeout 是单块等待上限，慢但活着的线路不被一刀切
-                chunk = r.read(65536)
+        deadline = time.time() + max(timeout * 2.5, 12)  # 总时限：不再无限卡
+        last_rx = time.time()
+        with urllib.request.urlopen(req, timeout=min(timeout, 8)) as r:
+            while True:
+                if time.time() > deadline:
+                    raise UpdateError("下载超时（总时限）")
+                chunk = r.read(16384)
                 if not chunk:
                     break
+                last_rx = time.time()
                 got += len(chunk)
                 if got > max_bytes:
                     raise UpdateError("下载文件过大，已中止")
                 chunks.append(chunk)
+                if time.time() - last_rx > 6:
+                    raise UpdateError("下载停滞")
         data = b"".join(chunks)
     if len(data) > max_bytes:
         raise UpdateError("下载文件过大，已中止")
@@ -507,7 +514,14 @@ def check_update(force=False):
     单节点分支缓存停旧版时其它节点能救回来；结果只缓存60秒，force 时绕过。"""
     now = time.time()
     if not force and _update_cache["data"] is not None and now - _update_cache["at"] < 60:
-        return _update_cache["data"]
+        cached = _update_cache["data"]
+        cur_now = current_extension_version()
+        # v4.9.0 降级循环修复：缓存清单按当前版本重算，latest<=当前绝不报新版
+        if cached.get("current") != cur_now or (
+                cached.get("latest") and _ver_tuple(cached["latest"]) <= _ver_tuple(cur_now)):
+            _update_cache.update(at=0, data=None)
+        else:
+            return cached
     cfg = load_update_config()
     cur = current_extension_version()
     out = {"configured": bool(cfg["manifest_url"]), "current": cur, "latest": None,
@@ -625,9 +639,8 @@ def _existing_file(n, want):
     return None
 
 def _download_one(n, url, want):
-    """单文件下载 v4.7.1：全部镜像线路分轮重试（不再只试前5条），
-    超时逐轮加长 30/45/60s，SSL 握手失败换线重试；下好的进断点缓存，
-    更新失败后重点更新只补缺的文件。"""
+    """单文件下载 v4.9.0：全部镜像竞速+短超时(8/12/18s)+总时限+停滞检测，
+    一条线卡住立刻被其它线救回，不再长时间卡进度；断点缓存保留。"""
     if not want:
         raise UpdateError("文件缺 sha256：" + n)
     data = _cached_file(want) or _existing_file(n, want)
@@ -635,18 +648,18 @@ def _download_one(n, url, want):
         return n, data
     cands = _url_candidates(url)  # 全部线路：4 jsDelivr 节点+3 新鲜镜像+raw
     last_err = None
-    rounds = [(cands[:4], 30), (cands[4:], 45), (cands, 60)]
+    rounds = [(cands, 8), (cands, 12), (cands, 18)]  # v4.9 短超时快换线，不卡几十秒
     for rnd, (batch, timeout) in enumerate(rounds):
         if not batch:
             continue
         if rnd:
-            time.sleep(1.5 * rnd)  # SSL 抖动退避后再试
+            time.sleep(0.6 * rnd)
         ex = ThreadPoolExecutor(max_workers=len(batch))
         try:
             futs = [ex.submit(_fetch_bytes, c, timeout, 10 * 1024 * 1024)
                     for c in batch]
             try:
-                for fut in as_completed(futs, timeout=timeout + 15):
+                for fut in as_completed(futs, timeout=timeout * 2.5 + 4):
                     try:
                         data = fut.result()
                     except Exception as e:
@@ -689,9 +702,19 @@ def _stage_update(man, manifest_url, td):
         def _dl(job):
             return _download_one(*job)
         names = []
-        with ThreadPoolExecutor(max_workers=min(6, total_files)) as ex:
+        with ThreadPoolExecutor(max_workers=min(4, total_files)) as ex:
             futs = [ex.submit(_dl, j) for j in jobs]
-            for fut in as_completed(futs):
+            _t0 = time.time()
+            def _heartbeat():
+                while len(names) < total_files and time.time() - _t0 < 150:
+                    time.sleep(1)
+                    if len(names) < total_files:
+                        _set_progress("downloading",
+                            5 + int(87 * len(names) / max(total_files, 1)),
+                            f"已下载 {len(names)}/{total_files}（{int(time.time()-_t0)}秒）",
+                            done=len(names), total=total_files)
+            threading.Thread(target=_heartbeat, daemon=True).start()
+            for fut in as_completed(futs, timeout=150):
                 n, data = fut.result()
                 dst = os.path.join(td, *n.split("/"))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -708,7 +731,7 @@ def _stage_update(man, manifest_url, td):
         for _rnd in range(2):
             for cand in _url_candidates(zip_url):
                 try:
-                    data = _fetch_bytes(cand, timeout=120)
+                    data = _fetch_bytes(cand, timeout=25)
                     break
                 except Exception as e:
                     last_err = e
@@ -758,6 +781,9 @@ def _apply_update_inner():
             info = check_update(force=True)
         if info["error"]:
             raise UpdateError("查更新失败：" + info["error"])
+        if info.get("latest") and _ver_tuple(info["latest"]) <= _ver_tuple(info["current"]):
+            _update_cache.update(at=0, data=None)  # 清旧清单，防降级循环
+            info = dict(info, update_available=False)
         if not info["update_available"]:
             result = {"ok": True, "updated": False, "current": info["current"],
                       "latest": info["latest"], "message": "已经是最新版"}
