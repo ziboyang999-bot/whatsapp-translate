@@ -1,5 +1,5 @@
-// WhatsApp 翻译助手 v4.6.2（大肥鱼）
-// v4.6.2：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
+// WhatsApp 翻译助手 v4.6.3（大肥鱼）
+// v4.6.3：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
 // v4.6.1：查更新多路新鲜镜像+唯一清单名，CDN 缓存停旧版也能查到新版（UI 同 v4.6.0 去彩虹纹——单通道折射（删 RGB 色散/红蓝边缘光/彩色光晕/噪点），高级通透清玻璃；
 // 「检查更新」与「更新」合并为一个按钮（检查更新→更新 vX→更新中 x%→更新完成）。
 // v4.5.3：语音提速（默认 base 模型+按所选语种直转不自动识别+内存解码，目标总耗时3-5秒）+助手静默启动无窗口。
@@ -41,7 +41,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.6.2';
+  const DFY_VERSION = '4.6.3';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -880,7 +880,7 @@
     backdrop-filter:blur(18px) saturate(100%) !important;
   }
 
-  /* ===== v4.6.2 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
+  /* ===== v4.6.3 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
          Huawei immersive light：环境光晕从内容溢出、柔光跟随指针。面板实色不变。 ===== */
   #dfy-toolbar{
     background:
@@ -3350,7 +3350,7 @@
     const tick = () => {
       if (finished) return;
       const waited = Math.round((Date.now() - t0) / 1000);
-      const local = Math.min(90, 3 + waited * 3);
+      const local = Math.min(60, 3 + waited * 4); // 真实进度优先，本地兜底不再冲到90%假卡
       const pct = setPct(Math.max(helperPct, local));
       btn.title = '正在更新…已等 ' + waited + ' 秒（' + pct + '%）';
     };
@@ -3403,7 +3403,7 @@
             await new Promise((res) => setTimeout(res, 1000));
           }
         }
-        for (let n = 3; n >= 1; n--) {
+        for (let n = 1; n >= 1; n--) {
           setPct(100, '更新完成');
           btn.title = '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版。' + note;
           await new Promise((res) => setTimeout(res, 1000));

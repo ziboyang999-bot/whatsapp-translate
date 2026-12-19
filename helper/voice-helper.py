@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "4.6.2"
+VERSION = "4.6.3"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -510,7 +510,7 @@ def check_update(force=False):
         out["attempts"] = len(cands)
         results, errors = [], []
         def _one(cand):
-            man = json.loads(_fetch_bytes(_cache_bust(cand), timeout=6).decode("utf-8"))
+            man = json.loads(_fetch_bytes(_cache_bust(cand), timeout=4).decode("utf-8"))
             latest = str(man.get("version") or "")
             if not latest or not (man.get("files") or man.get("zip_url")):
                 raise UpdateError("清单缺 version 或 files/zip_url")
@@ -519,7 +519,7 @@ def check_update(force=False):
         try:
             futs = {ex.submit(_one, c): c for c in cands}
             pending = set(futs)
-            deadline = time.time() + 12  # 最多等12秒，慢线路不无限拖
+            deadline = time.time() + 8  # 最多等8秒，慢线路不无限拖
             grace_until = None
             while pending and time.time() < deadline:
                 timeout = deadline - time.time()
@@ -535,16 +535,16 @@ def check_update(force=False):
                         results.append(r)
                         # 已查到比当前新的版本：再等2.5秒收齐其它线路取最高，不干等满12秒
                         if _ver_tuple(r[2]) > _ver_tuple(cur) and grace_until is None:
-                            grace_until = time.time() + 2.5
+                            grace_until = time.time() + 0.8
                     except Exception as e:
                         errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
                 if grace_until and time.time() >= grace_until:
                     break
             if not results and pending:
-                errors.append("更新线路响应超时（12秒内无结果）")
+                errors.append("更新线路响应超时（8秒内无结果）")
         except Exception:
             if not results:
-                errors.append("更新线路响应超时（12秒内无结果）")
+                errors.append("更新线路响应超时（8秒内无结果）")
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         out["ok_sources"] = len(results)
@@ -582,42 +582,56 @@ def _stage_update(man, manifest_url, td):
     if files:
         if not isinstance(files, list) or not files:
             raise UpdateError("version.json 的 files 不是有效清单")
-        names = []
         total_files = len(files)
-        _set_progress("downloading", 10, f"准备下载 {total_files} 个文件",
+        _set_progress("downloading", 5, f"并行下载 {total_files} 个文件",
                       done=0, total=total_files, current="")
-        for idx, item in enumerate(files):
+        jobs = []
+        seen = set()
+        for item in files:
             if not isinstance(item, dict):
                 raise UpdateError("version.json 的 files 项格式不对")
             n = _safe_path(item.get("path"))
-            if n in names:
+            if n in seen:
                 raise UpdateError("version.json 的 files 有重复路径：" + n)
-            url = urllib.parse.urljoin(manifest_url, str(item.get("url") or ""))
-            _set_progress("downloading", 10 + int(70 * idx / max(total_files, 1)),
-                          f"下载中 {idx + 1}/{total_files}：{n}",
-                          done=idx, total=total_files, current=n)
+            seen.add(n)
             if not item.get("url"):
                 raise UpdateError("version.json 的 files 缺 url：" + n)
-            data, last_err = None, None
-            for cand in _url_candidates(url):
-                try:
-                    data = _fetch_bytes(cand, timeout=60, max_bytes=10 * 1024 * 1024)
-                    break
-                except Exception as e:
-                    last_err = e
-            if data is None:
+            jobs.append((n, urllib.parse.urljoin(manifest_url, str(item["url"])),
+                         str(item.get("sha256") or "").strip().lower()))
+        def _dl(job):
+            n, url, want = job
+            if not want:
+                raise UpdateError("文件缺 sha256：" + n)
+            # 每文件多线路竞速，先到且校验对的胜出；慢线路不再串行拖住整包
+            cands = _url_candidates(url)[:5]
+            ex = ThreadPoolExecutor(max_workers=len(cands))
+            try:
+                futs = [ex.submit(_fetch_bytes, c, 15, 10 * 1024 * 1024) for c in cands]
+                last_err = None
+                for fut in as_completed(futs, timeout=20):
+                    try:
+                        data = fut.result()
+                    except Exception as e:
+                        last_err = e; continue
+                    if hashlib.sha256(data).hexdigest() == want:
+                        return n, data
+                    last_err = UpdateError("sha256 对不上")
                 raise UpdateError("下载失败：" + n + "（" + str(last_err)[:120] + "）")
-            want = str(item.get("sha256") or "").strip().lower()
-            if not want or hashlib.sha256(data).hexdigest() != want:
-                raise UpdateError("文件校验失败（sha256 对不上），未覆盖任何文件：" + n)
-            dst = os.path.join(td, *n.split("/"))
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "wb") as f:
-                f.write(data)
-            names.append(n)
-            _set_progress("downloading", 10 + int(70 * len(names) / max(total_files, 1)),
-                          f"已下载 {len(names)}/{total_files}：{n}",
-                          done=len(names), total=total_files, current=n)
+            finally:
+                ex.shutdown(wait=False, cancel_futures=True)
+        names = []
+        with ThreadPoolExecutor(max_workers=min(11, total_files)) as ex:
+            futs = [ex.submit(_dl, j) for j in jobs]
+            for fut in as_completed(futs):
+                n, data = fut.result()
+                dst = os.path.join(td, *n.split("/"))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as f:
+                    f.write(data)
+                names.append(n)
+                _set_progress("downloading", 5 + int(87 * len(names) / max(total_files, 1)),
+                              f"已下载 {len(names)}/{total_files}：{n}",
+                              done=len(names), total=total_files, current=n)
     else:
         zip_url = urllib.parse.urljoin(manifest_url, str(man["zip_url"]))
         _set_progress("downloading", 20, "下载更新包中…", done=0, total=1, current="更新包")
@@ -663,7 +677,12 @@ def _apply_update_inner():
         cfg = load_update_config()
         if not cfg["manifest_url"]:
             raise UpdateError("还没配置更新网址（helper/update-source.json 的 manifest_url 为空）")
-        info = check_update(force=True)
+        # 刚检查过就直接用缓存清单下载，不再重复多线路检查（卡90%主因之一）
+        cached = _update_cache.get("data")
+        if cached and cached.get("update_available") and time.time() - _update_cache.get("at", 0) < 600:
+            info = cached
+        else:
+            info = check_update(force=True)
         if info["error"]:
             raise UpdateError("查更新失败：" + info["error"])
         if not info["update_available"]:
@@ -671,7 +690,7 @@ def _apply_update_inner():
                       "latest": info["latest"], "message": "已经是最新版"}
             _set_progress("done", 100, "已经是最新版", result=result)
             return result
-        _set_progress("checking", 8, f"发现新版 v{info['latest']}，准备下载…")
+        _set_progress("checking", 4, f"发现新版 v{info['latest']}，准备下载…")
         man = info["_manifest"]
         ext_dir = find_extension_dir(cfg)
         if not ext_dir or not os.path.isfile(os.path.join(ext_dir, "manifest.json")):
@@ -681,7 +700,7 @@ def _apply_update_inner():
             names, new_ver = _stage_update(man, info.get("_manifest_url") or cfg["manifest_url"], td)
             if _ver_tuple(new_ver) <= _ver_tuple(info["current"]):
                 raise UpdateError(f"更新包版本 {new_ver} 不比当前 {info['current']} 新，未覆盖")
-            _set_progress("installing", 84, "下载完成，备份旧版中…", current="")
+            _set_progress("installing", 93, "下载完成，备份旧版中…", current="")
             # 先备份旧版，出问题能手动拷回来
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             backup = os.path.join(parent, f"backup-v{info['current']}-{stamp}")
@@ -691,12 +710,12 @@ def _apply_update_inner():
                 backup = os.path.join(parent, f"backup-v{info['current']}-{stamp}-{n}")
             os.makedirs(backup)
             shutil.copytree(ext_dir, os.path.join(backup, "extension"),
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns("__pycache__", "helper.log", "helper.pid"))
             if os.path.isdir(BASE_DIR):
                 shutil.copytree(BASE_DIR, os.path.join(backup, "helper"),
-                                ignore=shutil.ignore_patterns("__pycache__"))
+                                ignore=shutil.ignore_patterns("__pycache__", "helper.log", "helper.pid"))
             helper_updated = False
-            _set_progress("installing", 88, f"安装中 0/{len(names)} 个文件…",
+            _set_progress("installing", 95, f"安装中 0/{len(names)} 个文件…",
                           done=0, total=len(names), current="")
             for _i, n in enumerate(names):
                 src = os.path.join(td, *n.split("/"))
@@ -716,7 +735,7 @@ def _apply_update_inner():
                     dst = os.path.join(parent, n)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
-                _set_progress("installing", 88 + int(11 * (_i + 1) / max(len(names), 1)),
+                _set_progress("installing", 95 + int(4 * (_i + 1) / max(len(names), 1)),
                               f"安装中 {_i + 1}/{len(names)}：{n}",
                               done=_i + 1, total=len(names), current=n)
         _update_cache.update(at=0, data=None)
