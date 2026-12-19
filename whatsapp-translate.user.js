@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.9.5
+// @version      4.9.6
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.9.5（大肥鱼）
+// WhatsApp 翻译助手 v4.9.6（大肥鱼）
+// v4.9.6：焦点漫射光突出重点——收紧光核（130px 亮核 .66）、四层多段
+// 衰减拉开明暗差，按钮透光/点击涟漪同步增强；无白边无固定光无彩虹。
 // v4.9.5：参考图级清透液态玻璃（背景透出、指针漫射光最强向外衰减，
 // 内容透出）；悬停漫反射光（大范围低亮多段衰减，无光斑热点）；无白边、
 // 无固定光、无彩虹（单通道低强度折射不变）；主按钮改半透玻璃非实心白。
@@ -71,7 +73,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.5';
+  const DFY_VERSION = '4.9.6';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1744,6 +1746,58 @@
   #dfy-phrases .dfy-phrase-title,#dfy-pi .dfy-pi-title{ font-weight:600; letter-spacing:-.01em; }
   #dfy-toolbar input,#dfy-toolbar textarea,#dfy-phrases input,#dfy-pi input,#dfy-pi textarea{
     font-family:inherit !important; font-weight:400;
+  }
+
+  /* ===== v4.9.6 焦点漫射光突出重点 =====
+     用户反馈光感不够突出重点：收紧光核、拉开明暗差——指针处
+     形成明确亮核（130px），向外四层多段衰减到无；按钮透光与
+     点击涟漪同步增强。仍是漫射面非硬光斑：每层多段平滑过渡，
+     无白边、无固定光、无彩虹；PI/话术实色可读不变。 */
+  #dfy-toolbar .dfy-light-spot{
+    background:
+      radial-gradient(130px 66px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.66) 0%, rgba(255,255,255,.48) 26%,
+        rgba(255,255,255,.24) 52%, rgba(255,255,255,.08) 76%,
+        rgba(255,255,255,0) 94%),
+      radial-gradient(270px 118px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.34) 0%, rgba(255,255,255,.22) 34%,
+        rgba(255,255,255,.10) 60%, rgba(255,255,255,0) 88%),
+      radial-gradient(470px 180px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.17) 0%, rgba(255,255,255,.09) 40%,
+        rgba(255,255,255,.03) 68%, rgba(255,255,255,0) 92%),
+      radial-gradient(720px 250px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.07) 0%, rgba(255,255,255,.03) 52%,
+        rgba(255,255,255,0) 90%) !important;
+    mix-blend-mode:screen; transition:opacity .32s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-light-spot{
+    mix-blend-mode:normal;
+    background:
+      radial-gradient(130px 66px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.98) 0%, rgba(255,255,255,.82) 28%,
+        rgba(255,255,255,.46) 56%, rgba(255,255,255,.14) 80%,
+        rgba(255,255,255,0) 96%),
+      radial-gradient(270px 118px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.62) 0%, rgba(255,255,255,.38) 38%,
+        rgba(255,255,255,.14) 66%, rgba(255,255,255,0) 90%),
+      radial-gradient(470px 180px at var(--dfy-px) var(--dfy-py),
+        rgba(255,255,255,.30) 0%, rgba(255,255,255,.14) 46%,
+        rgba(255,255,255,0) 92%) !important;
+  }
+  /* 按钮透光：光心收紧变亮，悬停按钮成为视觉重点 */
+  #dfy-toolbar button:not(.dfy-lang-opt)::after{
+    background:radial-gradient(112px 66px at var(--dfy-mx,50%) var(--dfy-my,50%),
+      rgba(255,255,255,.56) 0%, rgba(255,255,255,.34) 30%,
+      rgba(255,255,255,.13) 58%, rgba(255,255,255,0) 88%) !important;
+  }
+  #dfy-toolbar button:not(.dfy-lang-opt):active{
+    filter:brightness(1.10);
+    box-shadow:inset 0 0 26px rgba(255,255,255,.22) !important;
+  }
+  #dfy-toolbar .dfy-ripple{
+    background:radial-gradient(circle,
+      rgba(255,255,255,.72), rgba(255,255,255,.38) 38%,
+      rgba(255,255,255,.12) 62%, rgba(255,255,255,0) 78%) !important;
   }
 
 `;
