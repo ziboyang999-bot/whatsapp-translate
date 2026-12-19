@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v4.3.0（大肥鱼）
+// WhatsApp 翻译助手 v4.3.1（大肥鱼）
+// v4.3.1：检查更新必有反馈——手动点立即 toast，自动检查进行中也不再被静默吞掉；先查助手健康/版本，助手没开或旧版明确提示重启；助手更新后自动重启自己。
 // v4.3.0：玻璃材质重做——通透滑杆大幅增强（alpha .95→.15/blur 4→48px/饱和联动，效果立竿见影）；去塑料感：多层折射高光+边缘光+内阴影+细噪点+环境光，选中态改半透玻璃非纯白塑料 pill。
 // v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
 // v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
@@ -1305,8 +1306,14 @@
       if (force) msg.force = true;
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
       let resp;
-      try { resp = await chrome.runtime.sendMessage(msg); }
-      catch (e) { throw new Error(classifyHelperError(e)); }
+      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 18000
+        : kind === 'update-status' ? 6000 : 190000;
+      try {
+        resp = await Promise.race([
+          chrome.runtime.sendMessage(msg),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('助手响应超时')), timeoutMs)),
+        ]);
+      } catch (e) { throw new Error(classifyHelperError(e)); }
       if (!resp) throw new Error('扩展后台无响应，请在扩展页点刷新');
       if (!resp.ok) throw new Error(resp.error || ('助手返回 HTTP ' + resp.status));
       return resp.data || {};
@@ -1587,7 +1594,7 @@
     return ok();
   }
   let toastTimer = null;
-  function showToast(bar, msg) {
+  function showToast(bar, msg, ms) {
     let toast = document.getElementById('dfy-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -1600,7 +1607,7 @@
     toast.style.bottom = Math.round(window.innerHeight - r.top + 6) + 'px';
     toast.classList.add('dfy-show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), 3000);
+    toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), ms || 3000);
   }
   function positionToolbar(bar) {
     const footer = getFooter();
@@ -2865,7 +2872,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.1'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2887,37 +2894,71 @@
       btn.classList.remove('dfy-show');
     }
   }
-  let dfyCheckingUpdate = false;
-  async function checkForUpdate(manual) {
-    if (dfyCheckingUpdate) return;
-    dfyCheckingUpdate = true;
-    const bar = document.getElementById('dfy-toolbar');
-    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
-    if (manual && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
+  let dfyCheckPromise = null;
+  function toastCheckResult(bar, r) {
+    if (!bar || !r) return;
+    const oldHelper = r.helperVer && verNewer(DFY_OWN_VERSION, r.helperVer)
+      ? '；注意语音助手还是旧版 v' + r.helperVer + '，请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
+      : '';
+    if (r.error) {
+      showToast(bar, '查更新失败：' + r.error + '。请双击 helper/启动语音助手.bat 启动/重启助手后再点检查更新', 9000);
+    } else if (r.hasNew) {
+      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级' + oldHelper, 9000);
+    } else {
+      showToast(bar, '已是最新版 v' + DFY_OWN_VERSION
+        + (r.checkedAt ? '（' + String(r.checkedAt).slice(11, 19) + ' 检查）' : '') + oldHelper, 7000);
+    }
+  }
+  async function doCheckForUpdate(manual) {
+    // 先查助手健康+版本：助手没开/旧版立刻明说，不再点了没反应干等
+    let helperVer = '';
+    try {
+      const h = await helperRequest('health');
+      helperVer = String((h && h.version) || '');
+    } catch (e) {
+      return { error: '语音助手没开或无响应（' + classifyHelperError(e) + '）', helperVer };
+    }
     try {
       const r = await helperRequest('update-check', null, !!manual);
       const u = (r && r.update) || {};
+      // 旧助手可能没有 update 字段/ configured 字段：当作旧版提示，不假装最新
+      if (!r || !r.update) {
+        return { error: '语音助手版本太旧（v' + (helperVer || '未知') + '），不支持新版查更新', helperVer };
+      }
       dfyUpdateInfo = (u.configured && u.latest) ? { latest: u.latest, notes: u.notes || '' } : null;
       paintUpdateBtn();
-      const hasNew = dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION);
-      if (bar && manual) {
-        showToast(bar, hasNew
-          ? '发现新版 v' + dfyUpdateInfo.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级'
-          : u.error ? '查更新失败：' + String(u.error).slice(0, 80)
-          : '已是最新版 v' + DFY_OWN_VERSION + (u.checked_at ? '（' + String(u.checked_at).slice(11, 19) + ' 检查）' : ''));
-      } else if (hasNew && bar) {
-        const key = 'dfyUpdateToasted-' + dfyUpdateInfo.latest;
-        if (!sessionStorage.getItem(key)) {
-          sessionStorage.setItem(key, '1');
-          showToast(bar, '翻译助手有新版 v' + dfyUpdateInfo.latest + '，点工具栏「更新」即可');
-        }
-      }
+      const hasNew = !!(dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION));
+      return { hasNew, latest: dfyUpdateInfo && dfyUpdateInfo.latest,
+        checkedAt: u.checked_at || '', error: u.error ? String(u.error).slice(0, 120) : '',
+        helperVer: String(r.version || helperVer || '') };
     } catch (e) {
-      if (manual && bar) showToast(bar, '查更新失败：' + classifyHelperError(e) + '（先双击 helper/启动语音助手.bat）');
-    } finally {
-      dfyCheckingUpdate = false;
-      if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+      return { error: classifyHelperError(e), helperVer };
     }
+  }
+  async function checkForUpdate(manual) {
+    const bar = document.getElementById('dfy-toolbar');
+    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
+    if (manual && bar) {
+      // 手动点必有即时反馈，哪怕自动检查正在进行
+      showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
+      if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
+    }
+    if (!dfyCheckPromise) {
+      dfyCheckPromise = doCheckForUpdate(manual).finally(() => { dfyCheckPromise = null; });
+    }
+    let r;
+    try { r = await dfyCheckPromise; }
+    catch (e) { r = { error: classifyHelperError(e) }; }
+    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    if (manual) toastCheckResult(bar, r);
+    else if (r && r.hasNew && bar) {
+      const key = 'dfyUpdateToasted-' + r.latest;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        showToast(bar, '翻译助手有新版 v' + r.latest + '，点工具栏「更新」即可');
+      }
+    }
+    return r;
   }
   // 更新进度卡（v4.0.1 起）：轮询助手 /update/status，显示阶段/文件数/百分比/倒计时
   function showUpdateProgress(bar, latest) {
@@ -3005,9 +3046,22 @@
     if (outcome.ok && outcome.r && outcome.r.updated) {
       const r = outcome.r;
       btn.textContent = '更新完成 100%';
-      const note = r.helper_updated
-        ? '语音助手也有更新：更新后双击 helper/启动语音助手.bat 一次（后台运行，不用留黑窗口）'
+      const note = r.helper_restarting
+        ? '语音助手正在自动重启到新版，稍等几秒；扩展重载后请刷新一下 WhatsApp 页面'
+        : r.helper_updated
+        ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
         : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
+      if (r.helper_updated) {
+        // 等新助手起来（版本对上）再重载扩展，最多等20秒，超时也不卡死
+        for (let i = 0; i < 20; i++) {
+          ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note);
+          try {
+            const h = await helperRequest('health');
+            if (h && String(h.version) === String(r.to)) break;
+          } catch (e) { /* 重启中 */ }
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+      }
       for (let n = 3; n >= 1; n--) {
         ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note);
         await new Promise((res) => setTimeout(res, 1000));
@@ -3095,7 +3149,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.3.0';
+    bar.dataset.dfyV = '4.3.1';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';

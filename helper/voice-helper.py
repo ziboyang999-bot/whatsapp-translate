@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-VERSION = "4.3.0"
+VERSION = "4.3.1"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -339,18 +339,25 @@ def check_update(force=False):
         out["attempts"] = len(cands)
         results, errors = [], []
         def _one(cand):
-            man = json.loads(_fetch_bytes(_cache_bust(cand), timeout=10).decode("utf-8"))
+            man = json.loads(_fetch_bytes(_cache_bust(cand), timeout=6).decode("utf-8"))
             latest = str(man.get("version") or "")
             if not latest or not (man.get("files") or man.get("zip_url")):
                 raise UpdateError("清单缺 version 或 files/zip_url")
             return cand, man, latest
-        with ThreadPoolExecutor(max_workers=min(10, len(cands))) as ex:
+        ex = ThreadPoolExecutor(max_workers=min(10, len(cands)))
+        try:
             futs = {ex.submit(_one, c): c for c in cands}
-            for fut in as_completed(futs):
+            # 最多等8秒：慢线路（代理超时）不再拖住整个查更新，有结果就先用
+            for fut in as_completed(futs, timeout=8):
                 try:
                     results.append(fut.result())
                 except Exception as e:
                     errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
+        except Exception:
+            if not results:
+                errors.append("更新线路响应超时（8秒内无结果）")
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
         out["ok_sources"] = len(results)
         if results:
             # 最高版本优先；同版本按候选顺序（gcore update.json 最前）取
@@ -526,9 +533,57 @@ def _apply_update_inner():
         print(f"updated {info['current']} -> {new_ver}, backup: {backup}", flush=True)
         result = {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
                   "backup": backup, "helper_updated": helper_updated,
+                  "helper_restarting": False,
                   "message": f"已更新到 v{new_ver}"}
+        if helper_updated:
+            result["helper_restarting"] = _schedule_helper_restart()
         _set_progress("done", 100, f"已更新到 v{new_ver}", current="", result=result)
         return result
+
+def _schedule_helper_restart():
+    """更新覆盖了 helper 文件后自动重启自己到新版（仅服务器模式）。
+    先起一个独立 watcher 等旧进程退出/端口释放，再拉起新版后台助手。"""
+    if _server is None:
+        return False
+    helper_path = os.path.join(BASE_DIR, "voice-helper.py")
+    exe = sys.executable or "python"
+    if os.name == "nt" and exe.lower().endswith("python.exe"):
+        cand = exe[:-len("python.exe")] + "pythonw.exe"
+        if os.path.isfile(cand):
+            exe = cand
+    watcher = (
+        "import time,urllib.request,subprocess,sys,os\n"
+        "for _ in range(40):\n"
+        "    try:\n"
+        "        urllib.request.urlopen('http://127.0.0.1:8765/health',timeout=1).read()\n"
+        "    except Exception:\n"
+        "        break\n"
+        "    time.sleep(0.5)\n"
+        "time.sleep(0.5)\n"
+        "kw={}\n"
+        "if os.name=='nt': kw['creationflags']=0x00000208\n"
+        "else: kw['start_new_session']=True\n"
+        "subprocess.Popen([sys.argv[1],sys.argv[2],'--background'],cwd=sys.argv[3],"
+        "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**kw)\n"
+    )
+    def _go():
+        time.sleep(1.0)  # 先让更新响应发回扩展
+        try:
+            kw = {}
+            if os.name == "nt":
+                kw["creationflags"] = 0x00000208  # DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP
+            else:
+                kw["start_new_session"] = True
+            subprocess.Popen([exe, "-c", watcher, exe, helper_path, BASE_DIR],
+                             cwd=BASE_DIR, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+            print("helper updated: auto-restart scheduled", flush=True)
+        except Exception as e:
+            print(f"helper auto-restart failed: {e}", flush=True)
+            return
+        _shutdown_server()
+    threading.Thread(target=_go, daemon=True).start()
+    return True
 
 def _public_update(info):
     return {k: v for k, v in info.items() if not k.startswith("_")}

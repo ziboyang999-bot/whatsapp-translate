@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.2.0
+// @version      4.3.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译俄文/英文（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.2.0（大肥鱼）
+// WhatsApp 翻译助手 v4.3.1（大肥鱼）
+// v4.3.1：检查更新必有反馈——手动点立即 toast，自动检查进行中也不再被静默吞掉；先查助手健康/版本，助手没开或旧版明确提示重启；助手更新后自动重启自己。
+// v4.3.0：玻璃材质重做——通透滑杆大幅增强（alpha .95→.15/blur 4→48px/饱和联动，效果立竿见影）；去塑料感：多层折射高光+边缘光+内阴影+细噪点+环境光，选中态改半透玻璃非纯白塑料 pill。
 // v4.2.0：自动更新可靠性——多 CDN 节点并行查清单取最高版+缓存绕过，打开页面/每5分钟/手动「检查更新」三路触发，结果 toast 明示。
 // v4.1.0：UI 改极简中性磨砂玻璃 + 华为式沉浸光感（环境光晕/边缘折射高光）+ 苹果玻璃放大镜（按钮透镜鼓起/高光跟随指针）+ 玻璃通透感滑杆（实时调透明度/模糊并记住），黑白灰无绿色渐变，功能不变。
 // v4.0.1：点「更新」显示液态玻璃进度卡（检查/下载 x/10 文件/百分比条/安装/重载倒计时，失败明确报错）；助手新增 /update/status。
@@ -55,8 +57,8 @@
   /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
   @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
   #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-update-progress{
-    -webkit-backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
-    backdrop-filter: blur(var(--dfy-blur,20px)) saturate(120%);
+    -webkit-backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
+    backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
   }
   /* ---------- 工具栏 ---------- */
   #dfy-toolbar{
@@ -64,20 +66,30 @@
     --dfy-seg-bg:rgba(255,255,255,.08);
     --dfy-hover:rgba(255,255,255,.10);
     --dfy-line:rgba(255,255,255,.14);
-    --dfy-inv-bg:#f5f5f7; --dfy-inv-text:#1d1d1f;
+    --dfy-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.78) 52%, rgba(205,213,228,.72)); --dfy-inv-text:#17181c;
     position:fixed; z-index:9999; display:flex; gap:4px; align-items:center;
     box-sizing:border-box; height:40px; max-height:40px; width:auto; max-width:min(96vw,720px);
     padding:4px 6px; font-size:12px; line-height:1; color:var(--dfy-text);
     background:
-      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,var(--dfy-alpha,.62));
-    border:1px solid var(--dfy-line);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.16 + var(--dfy-glass-t,.55)*.20)), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 170% at 88% 130%, rgba(185,202,242,calc(.05 + var(--dfy-glass-t,.55)*.13)), rgba(185,202,242,0) 58%),
+      linear-gradient(180deg, rgba(255,255,255,calc(.07 + var(--dfy-glass-t,.55)*.10)), rgba(255,255,255,.015) 42%, rgba(0,0,0,.10) 100%),
+      rgba(24,24,27,var(--dfy-alpha,.55));
+    background-blend-mode:overlay,normal,normal,normal,normal;
+    border:1px solid rgba(255,255,255,calc(.10 + var(--dfy-glass-t,.55)*.22));
     border-radius:999px;
+    text-shadow:0 1px 8px rgba(0,0,0,.45);
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.28),
-      inset 0 -1px 0 rgba(190,205,255,.10),
-      0 8px 28px rgba(0,0,0,.28),
-      0 0 42px rgba(175,195,235,.16);
+      inset 0 1px 0 rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.38)),
+      inset 0 -1px 0 rgba(0,0,0,.35),
+      inset 1px 0 0 rgba(255,255,255,.10),
+      inset -1px 0 0 rgba(190,205,255,.12),
+      inset 0 -10px 18px rgba(0,0,0,.22),
+      inset 0 8px 16px rgba(255,255,255,.05),
+      0 10px 34px rgba(0,0,0,.34),
+      0 2px 8px rgba(0,0,0,.22),
+      0 0 48px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
     font-family:inherit; animation:dfyGlassIn .25s ease-out;
   }
   #dfy-toolbar::before{
@@ -93,20 +105,31 @@
     --dfy-seg-bg:rgba(0,0,0,.06);
     --dfy-hover:rgba(0,0,0,.06);
     --dfy-line:rgba(0,0,0,.09);
-    --dfy-inv-bg:#1d1d1f; --dfy-inv-text:#f5f5f7;
+    --dfy-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-inv-text:#f5f5f7;
     background:
-      linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0) 55%),
-      rgba(250,250,252,var(--dfy-alpha-l,.68));
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 190% at 12% -40%, rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45)), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 170% at 88% 130%, rgba(175,196,240,calc(.06 + var(--dfy-glass-t,.55)*.16)), rgba(175,196,240,0) 58%),
+      linear-gradient(180deg, rgba(255,255,255,calc(.22 + var(--dfy-glass-t,.55)*.30)), rgba(255,255,255,.04) 42%, rgba(90,105,140,.10) 100%),
+      rgba(248,248,250,var(--dfy-alpha-l,.58));
+    background-blend-mode:soft-light,normal,normal,normal,normal;
+    border-color:rgba(255,255,255,calc(.35 + var(--dfy-glass-t,.55)*.45));
+    text-shadow:0 1px 6px rgba(255,255,255,.55);
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.9),
-      inset 0 -1px 0 rgba(120,140,190,.10),
-      0 8px 28px rgba(0,0,0,.12),
-      0 0 42px rgba(160,180,225,.22);
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 -1px 0 rgba(90,105,140,.18),
+      inset 1px 0 0 rgba(255,255,255,.55),
+      inset -1px 0 0 rgba(160,180,225,.25),
+      inset 0 -10px 18px rgba(90,105,140,.12),
+      0 10px 34px rgba(30,40,70,.16),
+      0 2px 8px rgba(30,40,70,.10),
+      0 0 48px rgba(160,180,225,calc(.08 + var(--dfy-glass-t,.55)*.20));
   }
   #dfy-toolbar button{ -webkit-tap-highlight-color:transparent; }
   #dfy-toolbar .dfy-seg{
     display:inline-flex; flex:none; padding:3px; gap:2px; border-radius:999px;
-    background:var(--dfy-seg-bg);
+    background:linear-gradient(180deg, rgba(0,0,0,.16), rgba(255,255,255,.05));
+    box-shadow:inset 0 1px 4px rgba(0,0,0,.28), inset 0 -1px 0 rgba(255,255,255,.14);
   }
   #dfy-toolbar .dfy-seg button{
     appearance:none; border:none; background:transparent; color:var(--dfy-sub);
@@ -118,7 +141,7 @@
   #dfy-toolbar .dfy-seg button:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-seg button.dfy-active{
     background:var(--dfy-inv-bg); color:var(--dfy-inv-text); font-weight:600;
-    box-shadow:0 2px 12px rgba(190,205,240,.35), inset 0 1px 0 rgba(255,255,255,.5);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.95), inset 0 -6px 10px rgba(120,135,170,.22), inset 1px 0 0 rgba(255,255,255,.5), 0 3px 14px rgba(0,0,0,.28), 0 0 18px rgba(190,205,240,.28); text-shadow:none;
   }
   #dfy-toolbar .dfy-go{
     appearance:none; flex:none; display:inline-flex; align-items:center; gap:6px;
@@ -227,8 +250,8 @@
   }
   #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]{
-    -webkit-appearance:none; appearance:none; width:58px; height:4px; border-radius:999px;
-    background:linear-gradient(90deg, var(--dfy-text), rgba(127,127,127,.25));
+    -webkit-appearance:none; appearance:none; width:76px; height:5px; border-radius:999px;
+    background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
     outline:none; cursor:pointer; margin:0;
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
@@ -251,7 +274,7 @@
     padding:8px 15px; border-radius:999px; font-size:12px; line-height:1.4; color:#f5f5f7;
     background:
       linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 55%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .12));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.88 + .06));
     border:1px solid rgba(255,255,255,.14);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.26), 0 8px 28px rgba(0,0,0,.28),
       0 0 36px rgba(175,195,235,.16);
@@ -264,10 +287,13 @@
   .dfy-translation{
     margin-top:6px; padding:8px 11px 9px;
     background:
-      linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 60%),
-      rgba(127,127,127,.13);
-    border:1px solid rgba(127,127,127,.22);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.16), 0 0 18px rgba(175,195,235,.08);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(110% 160% at 8% -30%, rgba(255,255,255,.16), rgba(255,255,255,0) 55%),
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.01) 45%, rgba(0,0,0,.08)),
+      rgba(127,127,127,.12);
+    background-blend-mode:overlay,normal,normal,normal;
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -8px 14px rgba(0,0,0,.14), inset 1px 0 0 rgba(255,255,255,.08), 0 4px 16px rgba(0,0,0,.12);
     border-radius:12px; font-size:13px; line-height:1.5; color:inherit;
     white-space:pre-wrap; overflow-anchor:none;
     animation:dfyFadeIn .22s ease-out;
@@ -317,7 +343,7 @@
     background:
       linear-gradient(160deg, rgba(190,205,245,.14), rgba(255,255,255,0) 45%),
       linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,0) 40%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .08));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.90 + .05));
     border:1px solid rgba(255,255,255,.16);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.30), 0 16px 44px rgba(0,0,0,.32),
       0 0 54px rgba(175,195,235,.20);
@@ -328,7 +354,7 @@
     --dfy-u-track:rgba(0,0,0,.09); --dfy-u-fill:#1d1d1f;
     background:
       linear-gradient(160deg, rgba(180,198,240,.20), rgba(255,255,255,0) 45%),
-      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .10));
+      rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.90 + .06));
     border-color:rgba(0,0,0,.09);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.95), 0 16px 44px rgba(0,0,0,.14),
       0 0 54px rgba(160,180,225,.26);
@@ -366,19 +392,23 @@
     --dfy-p-input:rgba(255,255,255,.07);
     --dfy-p-line:rgba(255,255,255,.12); --dfy-p-border:var(--dfy-p-line);
     --dfy-p-focus:rgba(255,255,255,.42);
-    --dfy-p-inv-bg:#f5f5f7; --dfy-p-inv-text:#1d1d1f;
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.96), rgba(232,236,244,.80) 52%, rgba(205,213,228,.74)); --dfy-p-inv-text:#17181c;
     position:fixed; z-index:9998; display:none; flex-direction:column; box-sizing:border-box;
     background:
-      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,.13), rgba(185,202,242,0) 60%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 60% at 18% 0%, rgba(185,202,242,calc(.06 + var(--dfy-glass-t,.55)*.14)), rgba(185,202,242,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,216,182,.08), rgba(242,216,182,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 32%),
-      rgba(28,28,30,calc(var(--dfy-alpha,.62) + .06));
+      rgba(24,24,27,calc(var(--dfy-alpha,.55)*.92 + .04));
     border:1px solid var(--dfy-p-line); border-radius:20px;
     box-shadow:
-      inset 0 1px 0 rgba(255,255,255,.30),
-      inset 0 -1px 0 rgba(190,205,255,.08),
-      0 16px 48px rgba(0,0,0,.32),
-      0 0 64px rgba(175,195,235,.17);
+      inset 0 1px 0 rgba(255,255,255,calc(.20 + var(--dfy-glass-t,.55)*.35)),
+      inset 0 -1px 0 rgba(0,0,0,.35),
+      inset 1px 0 0 rgba(255,255,255,.09),
+      inset -1px 0 0 rgba(190,205,255,.11),
+      inset 0 -18px 32px rgba(0,0,0,.20),
+      0 18px 52px rgba(0,0,0,.36),
+      0 0 64px rgba(175,195,235,calc(.06 + var(--dfy-glass-t,.55)*.16));
     color:var(--dfy-p-text); font-size:13px; font-family:inherit;
     animation:dfyGlassIn .25s ease-out; overflow:hidden;
   }
@@ -389,12 +419,13 @@
     --dfy-p-input:rgba(0,0,0,.045);
     --dfy-p-line:rgba(0,0,0,.09);
     --dfy-p-focus:rgba(0,0,0,.38);
-    --dfy-p-inv-bg:#1d1d1f; --dfy-p-inv-text:#f5f5f7;
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(58,60,66,.92), rgba(24,24,28,.88) 52%, rgba(10,10,13,.90)); --dfy-p-inv-text:#f5f5f7;
     background:
-      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,.20), rgba(175,196,240,0) 60%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E"),
+      radial-gradient(120% 60% at 18% 0%, rgba(175,196,240,calc(.08 + var(--dfy-glass-t,.55)*.18)), rgba(175,196,240,0) 60%),
       radial-gradient(100% 55% at 88% 0%, rgba(242,214,178,.14), rgba(242,214,178,0) 60%),
       linear-gradient(180deg, rgba(255,255,255,.5), rgba(255,255,255,0) 32%),
-      rgba(250,250,252,calc(var(--dfy-alpha-l,.68) + .06));
+      rgba(248,248,250,calc(var(--dfy-alpha-l,.58)*.92 + .04));
     box-shadow:
       inset 0 1px 0 rgba(255,255,255,.95),
       0 16px 48px rgba(0,0,0,.14),
@@ -1286,8 +1317,14 @@
       if (force) msg.force = true;
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
       let resp;
-      try { resp = await chrome.runtime.sendMessage(msg); }
-      catch (e) { throw new Error(classifyHelperError(e)); }
+      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 18000
+        : kind === 'update-status' ? 6000 : 190000;
+      try {
+        resp = await Promise.race([
+          chrome.runtime.sendMessage(msg),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('助手响应超时')), timeoutMs)),
+        ]);
+      } catch (e) { throw new Error(classifyHelperError(e)); }
       if (!resp) throw new Error('扩展后台无响应，请在扩展页点刷新');
       if (!resp.ok) throw new Error(resp.error || ('助手返回 HTTP ' + resp.status));
       return resp.data || {};
@@ -1568,7 +1605,7 @@
     return ok();
   }
   let toastTimer = null;
-  function showToast(bar, msg) {
+  function showToast(bar, msg, ms) {
     let toast = document.getElementById('dfy-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -1581,7 +1618,7 @@
     toast.style.bottom = Math.round(window.innerHeight - r.top + 6) + 'px';
     toast.classList.add('dfy-show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), 3000);
+    toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), ms || 3000);
   }
   function positionToolbar(bar) {
     const footer = getFooter();
@@ -2846,7 +2883,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.2.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '4.3.1'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2868,37 +2905,71 @@
       btn.classList.remove('dfy-show');
     }
   }
-  let dfyCheckingUpdate = false;
-  async function checkForUpdate(manual) {
-    if (dfyCheckingUpdate) return;
-    dfyCheckingUpdate = true;
-    const bar = document.getElementById('dfy-toolbar');
-    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
-    if (manual && checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
+  let dfyCheckPromise = null;
+  function toastCheckResult(bar, r) {
+    if (!bar || !r) return;
+    const oldHelper = r.helperVer && verNewer(DFY_OWN_VERSION, r.helperVer)
+      ? '；注意语音助手还是旧版 v' + r.helperVer + '，请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
+      : '';
+    if (r.error) {
+      showToast(bar, '查更新失败：' + r.error + '。请双击 helper/启动语音助手.bat 启动/重启助手后再点检查更新', 9000);
+    } else if (r.hasNew) {
+      showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级' + oldHelper, 9000);
+    } else {
+      showToast(bar, '已是最新版 v' + DFY_OWN_VERSION
+        + (r.checkedAt ? '（' + String(r.checkedAt).slice(11, 19) + ' 检查）' : '') + oldHelper, 7000);
+    }
+  }
+  async function doCheckForUpdate(manual) {
+    // 先查助手健康+版本：助手没开/旧版立刻明说，不再点了没反应干等
+    let helperVer = '';
+    try {
+      const h = await helperRequest('health');
+      helperVer = String((h && h.version) || '');
+    } catch (e) {
+      return { error: '语音助手没开或无响应（' + classifyHelperError(e) + '）', helperVer };
+    }
     try {
       const r = await helperRequest('update-check', null, !!manual);
       const u = (r && r.update) || {};
+      // 旧助手可能没有 update 字段/ configured 字段：当作旧版提示，不假装最新
+      if (!r || !r.update) {
+        return { error: '语音助手版本太旧（v' + (helperVer || '未知') + '），不支持新版查更新', helperVer };
+      }
       dfyUpdateInfo = (u.configured && u.latest) ? { latest: u.latest, notes: u.notes || '' } : null;
       paintUpdateBtn();
-      const hasNew = dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION);
-      if (bar && manual) {
-        showToast(bar, hasNew
-          ? '发现新版 v' + dfyUpdateInfo.latest + '（当前 v' + DFY_OWN_VERSION + '），点「更新」按钮升级'
-          : u.error ? '查更新失败：' + String(u.error).slice(0, 80)
-          : '已是最新版 v' + DFY_OWN_VERSION + (u.checked_at ? '（' + String(u.checked_at).slice(11, 19) + ' 检查）' : ''));
-      } else if (hasNew && bar) {
-        const key = 'dfyUpdateToasted-' + dfyUpdateInfo.latest;
-        if (!sessionStorage.getItem(key)) {
-          sessionStorage.setItem(key, '1');
-          showToast(bar, '翻译助手有新版 v' + dfyUpdateInfo.latest + '，点工具栏「更新」即可');
-        }
-      }
+      const hasNew = !!(dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION));
+      return { hasNew, latest: dfyUpdateInfo && dfyUpdateInfo.latest,
+        checkedAt: u.checked_at || '', error: u.error ? String(u.error).slice(0, 120) : '',
+        helperVer: String(r.version || helperVer || '') };
     } catch (e) {
-      if (manual && bar) showToast(bar, '查更新失败：' + classifyHelperError(e) + '（先双击 helper/启动语音助手.bat）');
-    } finally {
-      dfyCheckingUpdate = false;
-      if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+      return { error: classifyHelperError(e), helperVer };
     }
+  }
+  async function checkForUpdate(manual) {
+    const bar = document.getElementById('dfy-toolbar');
+    const checkBtn = bar && bar.querySelector('.dfy-check-btn');
+    if (manual && bar) {
+      // 手动点必有即时反馈，哪怕自动检查正在进行
+      showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
+      if (checkBtn) { checkBtn.disabled = true; checkBtn.textContent = '检查中…'; }
+    }
+    if (!dfyCheckPromise) {
+      dfyCheckPromise = doCheckForUpdate(manual).finally(() => { dfyCheckPromise = null; });
+    }
+    let r;
+    try { r = await dfyCheckPromise; }
+    catch (e) { r = { error: classifyHelperError(e) }; }
+    if (checkBtn) { checkBtn.disabled = false; checkBtn.textContent = '检查更新'; }
+    if (manual) toastCheckResult(bar, r);
+    else if (r && r.hasNew && bar) {
+      const key = 'dfyUpdateToasted-' + r.latest;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        showToast(bar, '翻译助手有新版 v' + r.latest + '，点工具栏「更新」即可');
+      }
+    }
+    return r;
   }
   // 更新进度卡（v4.0.1 起）：轮询助手 /update/status，显示阶段/文件数/百分比/倒计时
   function showUpdateProgress(bar, latest) {
@@ -2986,9 +3057,22 @@
     if (outcome.ok && outcome.r && outcome.r.updated) {
       const r = outcome.r;
       btn.textContent = '更新完成 100%';
-      const note = r.helper_updated
-        ? '语音助手也有更新：更新后双击 helper/启动语音助手.bat 一次（后台运行，不用留黑窗口）'
+      const note = r.helper_restarting
+        ? '语音助手正在自动重启到新版，稍等几秒；扩展重载后请刷新一下 WhatsApp 页面'
+        : r.helper_updated
+        ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
         : '扩展即将自动重载，然后请刷新一下 WhatsApp 页面';
+      if (r.helper_updated) {
+        // 等新助手起来（版本对上）再重载扩展，最多等20秒，超时也不卡死
+        for (let i = 0; i < 20; i++) {
+          ui.set(100, '已更新到 v' + r.to + '，等语音助手重启…', note);
+          try {
+            const h = await helperRequest('health');
+            if (h && String(h.version) === String(r.to)) break;
+          } catch (e) { /* 重启中 */ }
+          await new Promise((res) => setTimeout(res, 1000));
+        }
+      }
       for (let n = 3; n >= 1; n--) {
         ui.set(100, '已更新到 v' + r.to + '，' + n + ' 秒后自动重载…', note);
         await new Promise((res) => setTimeout(res, 1000));
@@ -3048,19 +3132,24 @@
   // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
-    const alpha = 0.92 - 0.54 * t;          // .92 -> .38
-    const blur = Math.round(8 + 24 * t);    // 8px -> 32px
+    const alpha = 0.95 - 0.80 * t;          // .95 -> .15（拉满几乎全透，只剩折射光）
+    const blur = Math.round(4 + 44 * t);    // 4px -> 48px
+    const sat = Math.round(100 + 115 * t);  // 100% -> 215%（越透色彩越鲜活）
+    const bright = (0.98 + 0.14 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
-    root.setProperty('--dfy-alpha-l', Math.min(0.98, alpha + 0.06).toFixed(3));
+    root.setProperty('--dfy-alpha-l', Math.max(0.15, Math.min(0.96, alpha + 0.03)).toFixed(3));
     root.setProperty('--dfy-blur', blur + 'px');
+    root.setProperty('--dfy-sat', sat + '%');
+    root.setProperty('--dfy-bright', bright);
+    root.setProperty('--dfy-glass-t', t.toFixed(3));
   }
   function glassTransparency() {
     try {
       const v = localStorage.getItem('dfyGlassTransparency');
       if (v !== null && v !== '') return Math.max(0, Math.min(100, Number(v) || 0));
     } catch (e) {}
-    return 45;
+    return 55;
   }
 
   function ensureToolbar() {
@@ -3071,7 +3160,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '4.2.0';
+    bar.dataset.dfyV = '4.3.1';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';
@@ -3160,11 +3249,15 @@
     glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
     glassRange.value = String(glassTransparency());
     glassRange.setAttribute('aria-label', '玻璃通透感');
+    const glassPct = document.createElement('span');
+    glassPct.textContent = glassRange.value + '%';
+    glassPct.style.cssText = 'min-width:30px;font-variant-numeric:tabular-nums;';
     glassRange.addEventListener('input', () => {
+      glassPct.textContent = glassRange.value + '%';
       applyGlassTransparency(glassRange.value);
       try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
     });
-    glassCtl.append(glassLabel, glassRange);
+    glassCtl.append(glassLabel, glassRange, glassPct);
     const btnMin = document.createElement('button');
     btnMin.type = 'button';
     btnMin.className = 'dfy-min';
