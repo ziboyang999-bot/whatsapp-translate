@@ -1499,6 +1499,28 @@
     #dfy-toolbar .dfy-ripple{ animation-duration:.01s; }
   }
 
+  /* v4.9.2 无白边：去掉工具栏白色描边/镜面边框线，玻璃边缘与背景
+     无缝融合（沉浸感），只留柔和外阴影+环境光+光随指动。 */
+  #dfy-toolbar{
+    border:1px solid transparent !important;
+    box-shadow:
+      inset 0 -14px 22px rgba(0,0,0,.14),
+      0 18px 44px rgba(0,0,0,.34), 0 4px 14px rgba(0,0,0,.20),
+      0 10px 46px -8px var(--dfy-amb-l), 0 10px 46px -8px var(--dfy-amb-r) !important;
+  }
+  #dfy-toolbar::after{ opacity:0 !important; } /* 边缘流光描边一并去掉 */
+  #dfy-toolbar[data-dfy-theme="light"]{
+    border:1px solid transparent !important;
+    box-shadow:
+      inset 0 -12px 20px rgba(31,38,52,.07),
+      0 18px 44px rgba(31,38,52,.18), 0 4px 14px rgba(31,38,52,.10),
+      0 10px 46px -8px var(--dfy-amb-l), 0 10px 46px -8px var(--dfy-amb-r) !important;
+  }
+  #dfy-toolbar .dfy-settings-pop,#dfy-toolbar .dfy-lang-menu{
+    border-color:transparent !important;
+  }
+
+
 
 
 
