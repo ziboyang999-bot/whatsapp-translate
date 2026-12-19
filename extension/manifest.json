@@ -20,7 +20,7 @@
       "run_at": "document_idle"
     }
   ],
-  "description": "外文实时译中文（含自己发的）；输入中文一键译俄文/英文；常用话术库；自动PI生成；语音助手开着时自动转写翻译；有新版一键自动更新",
+  "description": "外文实时译中文（含自己发的）；输入中文一键译俄文/英文；常用话术库；自动PI生成；语音助手后台运行自动转写翻译；有新版一键自动更新",
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://api.mymemory.translated.net/*",
@@ -28,7 +28,7 @@
   ],
   "manifest_version": 3,
   "name": "WhatsApp 翻译助手（大肥鱼）",
-  "version": "3.8.0",
+  "version": "3.9.0",
   "background": {
     "service_worker": "background.js"
   },

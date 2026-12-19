@@ -3,7 +3,8 @@
 用 faster-whisper 本地转写（v3.4：int8+beam1+VAD+门外贸俄文提示词，启动预加载）。
 模型按电脑核数自适应：>=8核用 small（更准），核少用 base（更快，提示词已大幅改善准确率）；
 环境变量 DFY_WHISPER_MODEL=small/base 可强制指定。音频不出本机。需 ffmpeg 转 16kHz mono。
-启动: ~/workspace/.venv-transcribe/bin/python voice-helper.py
+启动: 双击 启动语音助手.bat（后台无窗口+开机自启，日志 helper.log）；
+命令行: voice-helper.py --status / --stop / --check-update / --update
 """
 import json, subprocess, tempfile, os, wave, time, hashlib, sys, re, io, shutil, zipfile
 import urllib.request, urllib.parse
@@ -12,7 +13,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
-VERSION = "3.8.0"
+VERSION = "3.9.0"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -109,6 +110,68 @@ def wav_to_array(path):
 # 没有固定网址就无法自动更新（临时下载链接会过期），manifest_url 留空时本功能关闭、不报错。
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "update-source.json")
+
+# ---------- v3.9 后台运行：日志文件 + 单实例 + 状态/停止 ----------
+LOG_PATH = os.path.join(BASE_DIR, "helper.log")
+PID_PATH = os.path.join(BASE_DIR, "helper.pid")
+_STARTED_AT = datetime.now().isoformat(timespec="seconds")
+
+def _setup_log():
+    """后台(pythonw 无控制台)运行时把 print/报错写到 helper.log，方便排查。"""
+    try:
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 2 * 1024 * 1024:
+            os.replace(LOG_PATH, LOG_PATH + ".old")  # 日志封顶约2MB，旧的留一份
+    except Exception:
+        pass
+    f = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
+    sys.stdout = f
+    sys.stderr = f
+
+def _health(timeout=2):
+    """查本机助手是否在跑，返回 health dict 或 None。"""
+    try:
+        req = urllib.request.Request("http://127.0.0.1:8765/health",
+                                     headers={"User-Agent": "dfy-voice-helper/" + VERSION})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+
+def _cli_status(quiet=False):
+    h = _health()
+    if not h:
+        if not quiet:
+            print("语音助手没有运行。双击「启动语音助手.bat」启动一次即可"
+                  "（后台运行，不用留黑窗口，以后开机自动启动）。")
+        return 1
+    if not quiet:
+        print(f"语音助手正在后台运行：v{h.get('version')}，模型 {h.get('model')}"
+              f"（{'已就绪' if h.get('model_ready') else '加载中'}），"
+              f"进程号 {h.get('pid')}，启动于 {h.get('started_at')}。")
+        print("不用开黑窗口；要停就双击「停止语音助手.bat」，日志在 helper.log。")
+        if h.get("model_error"):
+            print("模型报错：" + str(h["model_error"])[:200])
+    return 0
+
+def _cli_stop():
+    if not _health():
+        print("语音助手本来就没在运行。")
+        return 0
+    try:
+        req = urllib.request.Request("http://127.0.0.1:8765/shutdown", data=b"{}",
+                                     headers={"Content-Type": "application/json"},
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            r.read()
+    except Exception as e:
+        print("停止请求失败：" + str(e)[:160]); return 1
+    for _ in range(20):
+        if not _health(timeout=1):
+            print("语音助手已停止。")
+            return 0
+        time.sleep(0.5)
+    print("已发停止请求，但助手还在响应，请稍等再查状态。")
+    return 1
 _update_cache = {"at": 0, "data": None}
 _update_lock = threading.Lock()
 
@@ -311,6 +374,26 @@ def _public_update(info):
     return {k: v for k, v in info.items() if not k.startswith("_")}
 
 
+_server = None
+def _shutdown_server():
+    time.sleep(0.3)
+    try: os.remove(PID_PATH)
+    except Exception: pass
+    try:
+        if _server: _server.shutdown()
+    except Exception:
+        pass
+    os._exit(0)
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def handle_error(self, request, client_address):
+        # 浏览器刷新/断开连接会抛 ConnectionAborted/Reset，正常现象，别刷屏日志
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
 class H(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -336,7 +419,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/health":
             body = json.dumps({"ok": True, "service": "dfy-voice-helper", "version": VERSION,
                                "model": MODEL_NAME, "model_ready": _model_ready,
-                               "model_error": _model_error, "cached": len(_cache)}).encode()
+                               "model_error": _model_error, "cached": len(_cache),
+                               "pid": os.getpid(), "started_at": _STARTED_AT}).encode()
             self.send_response(200); self._cors()
             self.send_header("Content-Type", "application/json"); self.end_headers()
             self.wfile.write(body)
@@ -359,6 +443,16 @@ class H(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "error": str(e)})
             except Exception as e:
                 self._json(500, {"ok": False, "error": "更新失败：" + str(e)[:200]})
+            return
+        if path == "/shutdown":
+            origin = self.headers.get("Origin") or ""
+            if origin and not (origin.startswith("chrome-extension://")
+                               or origin == "https://web.whatsapp.com"):
+                self._json(403, {"ok": False, "error": "来源不允许"}); return
+            self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+            self._json(200, {"ok": True, "message": "语音助手正在停止"})
+            print("shutdown requested, bye", flush=True)
+            threading.Thread(target=_shutdown_server, daemon=True).start()
             return
         if path != "/transcribe":
             self.send_response(404); self._cors(); self.end_headers(); return
@@ -423,8 +517,8 @@ def _cli_update(check_only=False):
     except UpdateError as e:
         print("更新失败：" + str(e)); return 1
     print(r.get("message", "更新完成") + f"（旧版备份在 {r.get('backup','')}）")
-    print("下一步：关掉旧的语音助手黑窗口，重新双击「启动语音助手.bat」；"
-          "Chrome 扩展页点一次刷新，或刷新 WhatsApp 页面。")
+    print("下一步：双击「停止语音助手.bat」再双击「启动语音助手.bat」重启助手"
+          "（后台运行，不用留黑窗口）；Chrome 扩展页点一次刷新，或刷新 WhatsApp 页面。")
     return 0
 
 if __name__ == "__main__":
@@ -432,7 +526,31 @@ if __name__ == "__main__":
         sys.exit(_cli_update(check_only=True))
     if "--update" in sys.argv:
         sys.exit(_cli_update())
-    print("voice helper on http://127.0.0.1:8765  (keep this window open)")
-    print(f"preloading model {MODEL_NAME} in background (first run downloads it)...", flush=True)
+    if "--status" in sys.argv:
+        sys.exit(_cli_status(quiet="--quiet" in sys.argv))
+    if "--stop" in sys.argv:
+        sys.exit(_cli_stop())
+    # pythonw 没有控制台（sys.stdout 为 None）或显式 --background：日志写文件
+    if "--background" in sys.argv or sys.stdout is None:
+        _setup_log()
+    # 单实例：已经在跑就直接退出，不抢端口、不重复加载模型
+    h = _health()
+    if h:
+        print(f"voice helper already running (v{h.get('version')}, pid {h.get('pid')}), exit", flush=True)
+        sys.exit(0)
+    print(f"voice helper v{VERSION} on http://127.0.0.1:8765 (background, log: helper.log)", flush=True)
+    print(f"preloading model {MODEL_NAME} (first run downloads it)...", flush=True)
     threading.Thread(target=_preload, daemon=True).start()
-    ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()  # 多线程：转写/下模型时 /health 不被堵
+    try:
+        _server = _Server(("127.0.0.1", 8765), H)  # 多线程：转写/下模型时 /health 不被堵
+    except OSError as e:
+        h = _health()
+        if h:
+            print("port taken by running helper, exit", flush=True); sys.exit(0)
+        print(f"cannot bind 127.0.0.1:8765: {e}", flush=True); sys.exit(1)
+    try:
+        with open(PID_PATH, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+    except Exception:
+        pass
+    _server.serve_forever()

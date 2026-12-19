@@ -1,11 +1,10 @@
 @echo off
 chcp 65001 >nul
-title WhatsApp Voice Helper - keep this window open
+title WhatsApp Voice Helper - background start
 cd /d "%~dp0"
 echo ============================================
-echo  WhatsApp Voice Helper
-echo  First run installs Python and components.
-echo  It may take a few minutes. Do not close.
+echo  WhatsApp Voice Helper (background mode)
+echo  No black window to keep. Starts on login.
 echo ============================================
 call :find_python
 if defined PY goto have_python
@@ -27,7 +26,18 @@ echo Tick "Add python.exe to PATH" during install, then run this file again.
 pause
 exit /b 1
 :have_python
-echo Using Python: %PY%
+for /f "delims=" %%I in ('%PY% -c "import sys;print(sys.executable)"') do set "PYEXE=%%I"
+set "PYW=%PYEXE:python.exe=pythonw.exe%"
+if not exist "%PYW%" set "PYW=%PYEXE%"
+rem Already running? Just make sure autostart is set, then done.
+%PY% voice-helper.py --status --quiet >nul 2>nul
+if errorlevel 1 goto not_running
+call :install_autostart
+echo Voice helper is already running in the background.
+echo Nothing to keep open. This window will close itself.
+timeout /t 3 >nul
+exit /b 0
+:not_running
 where ffmpeg >nul 2>nul
 if not errorlevel 1 goto have_ffmpeg
 echo ffmpeg not found. Installing via winget...
@@ -39,9 +49,10 @@ where ffmpeg >nul 2>nul
 if not errorlevel 1 goto have_ffmpeg
 :ffmpeg_warn
 echo WARNING: ffmpeg still not found. Voice transcription may fail.
-echo If it fails, close this window and run this file again.
 :have_ffmpeg
-echo Checking transcription component faster-whisper...
+%PY% -c "import av, faster_whisper; assert int(av.__version__.split('.')[0]) < 19" >nul 2>nul
+if not errorlevel 1 goto pip_ok
+echo Installing transcription component faster-whisper (first run only)...
 %PY% -m ensurepip --upgrade >nul 2>nul
 rem Pin compatible versions: PyAV 19 removed metadata_errors that faster-whisper 1.2.1 passes to av.open()
 %PY% -m pip install --quiet --upgrade "faster-whisper==1.2.1" "av>=14,<19" "huggingface-hub<1.0"
@@ -56,15 +67,35 @@ echo Component install failed. Check network and run this file again.
 pause
 exit /b 1
 :pip_ok
+call :install_autostart
+echo Starting voice helper in the background (no window)...
+start "" "%PYW%" "%~dp0voice-helper.py" --background
+set /a TRIES=0
+:wait_health
+%PY% voice-helper.py --status --quiet >nul 2>nul
+if not errorlevel 1 goto started
+set /a TRIES+=1
+if %TRIES% GEQ 30 goto start_failed
+timeout /t 1 >nul
+goto wait_health
+:started
 echo.
-echo Starting helper. Success when you see: voice helper on http://127.0.0.1:8765
-echo Keep this window open while using voice translation.
-echo.
-%PY% voice-helper.py
-echo.
-echo Helper stopped. Press any key to close.
-pause >nul
+echo Done. Voice helper is running in the background.
+echo You can close this window. It will also start
+echo automatically next time you log in to Windows.
+echo Log file: helper.log   Stop: double-click the stop bat.
+timeout /t 5 >nul
 exit /b 0
+:start_failed
+echo Helper did not respond within 30 seconds.
+echo Please check helper.log in this folder, then run this file again.
+pause
+exit /b 1
+
+:install_autostart
+rem Shortcut in the Windows Startup folder -> pythonw, no console window on login
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$q=[char]34; $s=(New-Object -ComObject WScript.Shell).CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Startup'),'WhatsApp Voice Helper.lnk')); $s.TargetPath='%PYW%'; $s.Arguments=$q+'%~dp0voice-helper.py'+$q+' --background'; $s.WorkingDirectory='%~dp0'; $s.Save()" >nul 2>nul
+goto :eof
 
 :find_python
 set "PY="

@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v3.8.0（大肥鱼）
+// WhatsApp 翻译助手 v3.9.0（大肥鱼）
+// v3.9.0：语音助手后台运行——双击启动 bat 一次即可，无黑窗口、开机自启、单实例、日志写 helper.log；新增停止/状态 bat；助手没开时提示双击启动 bat。
 // v3.8.0：自动更新——助手查固定网址的 version.json，有新版工具栏出「更新」按钮，点一下助手下载覆盖+备份，扩展自动重载（需先在 helper/update-source.json 配好固定更新网址）。
 // v3.7.4：PI 卖家/买家 WhatsApp、邮箱明确为可填项目（标签标注可填、占位为空提示、不预填示例值，旧示例邮箱自动清除）；卖家填一次自动记住，买家随历史 PI 保存。
 // v3.7.3：PI 主标题（及双语副标题）在页眉水平居中，所有生成语言一致；PDF/打印同步。
@@ -1047,7 +1048,7 @@
     })();
     return helperCheckPromise;
   }
-  const helperHint = () => '语音助手连不上' + (helperError ? '（' + helperError + '）' : '') + '：确认黑窗口开着，没开就双击 helper/启动语音助手.bat';
+  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/启动语音助手.bat 启动一次就行（后台运行，不用留黑窗口，以后开机自动启动）';
   function showDownloadFallback(out, blob) {
     if (!blob) return;
     const a = document.createElement('a');
@@ -2560,7 +2561,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '3.8.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '3.9.0'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2607,7 +2608,7 @@
       const r = await helperRequest('update-apply');
       if (r && r.updated) {
         alert('已更新到 v' + r.to + '。\n\n点「确定」后扩展会自动重载，然后请刷新一下 WhatsApp 页面。'
-          + (r.helper_updated ? '\n语音助手也有更新：请关掉旧黑窗口，重新双击 helper/启动语音助手.bat。' : ''));
+          + (r.helper_updated ? '\n语音助手也有更新：请关掉旧黑窗口（如果还开着），双击 helper/启动语音助手.bat 一次，之后后台运行、不用留黑窗口。' : ''));
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
           try { await chrome.runtime.sendMessage({ type: 'dfy-reload' }); } catch (e) { /* 重载中 */ }
         } else {
@@ -2632,7 +2633,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '3.8.0';
+    bar.dataset.dfyV = '3.9.0';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';
