@@ -3943,6 +3943,12 @@
     }
   }
   async function checkForUpdate(manual) {
+    // 自动查每天最多一次（手动点「检查更新」随时可查，并重置每日计时）
+    try {
+      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
+      if (!manual && Date.now() - last < 24 * 60 * 60 * 1000) return null;
+      localStorage.setItem('dfyLastUpdateCheck', String(Date.now()));
+    } catch (e) { /* ignore */ }
     const bar = document.getElementById('dfy-toolbar');
     if (manual && bar) {
       showToast(bar, dfyCheckPromise ? '正在检查更新中，请稍等…' : '正在检查更新…', 12000);
@@ -4634,7 +4640,18 @@
   dfyOnDispose(() => clearInterval(dfyScanTimer));
   dfyOnDispose(() => { if (timer) clearTimeout(timer); });
   scan();
-  // v4.9.2：不自动查更新（打开页面/定时都不查），只在手动点「检查更新」时查。
+  // v4.9.2：自动查更新每天最多一次（距上次满24小时才查），手动点「检查更新」随时可查。
+  const dfyDailyCheck = () => {
+    let delay = 1500;
+    try {
+      const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
+      delay = Math.max(1500, last + 24 * 60 * 60 * 1000 - Date.now());
+    } catch (e) { /* ignore */ }
+    const t = setTimeout(() => { checkForUpdate(false); dfyDailyCheck(); },
+      Math.min(delay, 2147483647));
+    dfyOnDispose(() => clearTimeout(t));
+  };
+  dfyDailyCheck();
   // teardown：更新重注入新版前由新版调用，停掉本版一切后台活动并删 UI（译文块保留给新版接管）
   window.__dfyWaTranslateCleanup = () => {
     dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
