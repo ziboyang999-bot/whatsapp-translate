@@ -106,6 +106,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         await chrome.storage.local.set({
           dfyPendingReinject: { version: String(msg.version || ''), at: Date.now() },
+          dfyInstalledVersion: String(msg.version || ''),
         });
       } catch (e) { /* 标记失败也照常重载，onInstalled 兜底 */ }
       sendResponse({ ok: true });

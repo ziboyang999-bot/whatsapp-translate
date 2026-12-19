@@ -468,13 +468,25 @@ def find_extension_dir(cfg=None):
             return d
     return os.path.normpath(cands[0]) if cands else None
 
+def _installed_version_file():
+    return os.path.join(BASE_DIR, ".installed-version")
+
 def current_extension_version(ext_dir=None):
+    """已装版本取最大者：磁盘 manifest / 助手自身版本 / 持久化已装记录。
+    原地更新后助手未重启、manifest 读不到时也不把刚装好的版本当新版。"""
     ext_dir = ext_dir or find_extension_dir()
+    cands = [VERSION]
     try:
         with open(os.path.join(ext_dir, "manifest.json"), encoding="utf-8") as f:
-            return str(json.load(f).get("version") or VERSION)
+            cands.append(str(json.load(f).get("version") or ""))
     except Exception:
-        return VERSION
+        pass
+    try:
+        with open(_installed_version_file(), encoding="utf-8") as f:
+            cands.append(f.read().strip())
+    except Exception:
+        pass
+    return max([c for c in cands if c], key=_ver_tuple)
 
 def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
     if os.path.isfile(url):  # 本地路径（测试/内网共享）
@@ -838,6 +850,11 @@ def _apply_update_inner():
                               f"安装中 {_i + 1}/{len(names)}：{n}",
                               done=_i + 1, total=len(names), current=n)
         _update_cache.update(at=0, data=None)
+        try:
+            with open(_installed_version_file(), "w", encoding="utf-8") as f:
+                f.write(str(new_ver))
+        except Exception:
+            pass
         print(f"updated {info['current']} -> {new_ver}, backup: {backup}", flush=True)
         result = {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
                   "backup": backup, "helper_updated": helper_updated,

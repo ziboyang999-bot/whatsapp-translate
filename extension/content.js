@@ -4101,18 +4101,28 @@
   // 没配更新网址或助手没开时静默，不打扰。
   // v4.9.0 降级循环修复：原地更新后 getManifest() 可能仍是旧版缓存，
   // 与代码内 DFY_VERSION 取较大者，绝不把 <=当前 的版本当新版显示。
-  const DFY_OWN_VERSION = (() => {
-    let mv = '';
+  // v4.9.8 根修：已装版本持久化。原地更新后旧 content 可能还没被换掉、
+  // getManifest() 也可能是旧缓存，只靠这两者会把刚装好的版本又当新版提示
+  // （更新到 v4.9.7 后还显示「更新 v4.9.7」）。已装版本存 localStorage，
+  // 每次绘制/检查前重读取最大者，<=已装绝不提示。
+  const dfyVerCmp = (a, b) => {
+    const pa = String(a || '').split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '').split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++)
+      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    return 0;
+  };
+  let DFY_OWN_VERSION = DFY_VERSION;
+  const dfyRefreshOwnVersion = (installed) => {
+    let mv = '', stored = '';
     try { mv = chrome.runtime.getManifest().version || ''; } catch (e) {}
-    const cmp = (a, b) => {
-      const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
-      const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
-      for (let i = 0; i < Math.max(pa.length, pb.length); i++)
-        if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-      return 0;
-    };
-    return cmp(DFY_VERSION, mv) >= 0 ? DFY_VERSION : mv;
-  })();
+    try { stored = localStorage.getItem('dfyInstalledVersion') || ''; } catch (e) {}
+    for (const v of [mv, stored, installed || ''])
+      if (v && dfyVerCmp(v, DFY_OWN_VERSION) > 0) DFY_OWN_VERSION = String(v);
+    try { localStorage.setItem('dfyInstalledVersion', DFY_OWN_VERSION); } catch (e) {}
+    if (dfyUpdateInfo && !verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION)) dfyUpdateInfo = null;
+    return DFY_OWN_VERSION;
+  };
   let dfyUpdateInfo = null; // {latest, notes}
   let dfyUpdating = false;
   const verNewer = (a, b) => {
@@ -4123,6 +4133,7 @@
     }
     return false;
   };
+  dfyRefreshOwnVersion();
   function setUpdateBtnLabel(btn, text) {
     let label = btn.querySelector('.dfy-upd-label');
     if (!label) {
@@ -4140,6 +4151,7 @@
   }
   let dfyChecking = false;
   function paintUpdateBtn() {
+    dfyRefreshOwnVersion();
     const btn = document.querySelector('#dfy-toolbar .dfy-update-btn');
     if (!btn || dfyUpdating) return;
     btn.classList.remove('dfy-updating');
@@ -4176,6 +4188,7 @@
     }
   }
   async function doCheckForUpdate(manual) {
+    dfyRefreshOwnVersion();
     // 先查助手健康+版本：助手没开/旧版立刻明说，不再点了没反应干等
     let helperVer = '';
     try {
@@ -4294,6 +4307,7 @@
         // v4.9.8：更新完成立刻清旧新版标记+重置每日计时，防按钮又变回
         // 「更新 v旧版」逼用户再点一遍/当天复查
         dfyUpdateInfo = null;
+        dfyRefreshOwnVersion(String(r.to || ''));
         try { localStorage.setItem('dfyLastUpdateCheck', String(Date.now())); } catch (e) {}
         setPct(100, '更新完成');
         const note = r.helper_restarting
