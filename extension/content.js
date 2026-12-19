@@ -1,4 +1,9 @@
-// WhatsApp 翻译助手 v4.9.0（大肥鱼）
+// WhatsApp 翻译助手 v4.9.1（大肥鱼）
+// v4.9.1：沉浸光感按公开做法重做（Apple liquid glass 分层：tint+blur/saturate/
+// brightness+不对称镜面边+斜向 sheen；HarmonyOS：材质分级 THIN/ULTRA_THICK、
+// 环境色漫溢、边缘流光、触点光晕）——修 v4.9 采样深色背景导致光晕近黑看不见：
+// 环境色提亮到可见明度、工具栏真通透（alpha 下调）、光晕进表面 tint。
+// 语音翻译静默：抓取前 armSilent，播放瞬间静音、抓完暂停并恢复，不出声。
 // v4.9.0：华为沉浸光感加回——均匀宽幅环境光晕（左右对称冷/暖双光源+中央柔光、
 // 大 blur 无热点不跟随指针、无彩虹）+ 工具栏外发光；面板实色不变。
 // v4.8.1：实时折射保留但零彩虹——单通道位移（无 RGB 分通道）、低强度 scale≈2.4
@@ -48,7 +53,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.9.0';
+  const DFY_VERSION = '4.9.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -1343,6 +1348,82 @@
     #dfy-toolbar::before,#dfy-toolbar::after{ animation:none !important; }
   }
 
+  /* ===== v4.9.1 沉浸光感重做（查公开做法后落地）=====
+     Apple liquid glass 分层（dev.to / GitHub liquid-glass skill）：
+       tint 半透底 + backdrop blur/saturate/brightness + 不对称镜面边
+       （顶边最亮、侧边次之、底边微光）+ 斜向 sheen + 单通道折射。
+     HarmonyOS 沉浸光感（华为开发者/掘金）：材质滤镜+折射+高光+阴影多层，
+       底下内容透出；材质分级 ULTRA_THIN 工具栏 / ULTRA_THICK 弹窗；
+       按压触点光晕、流光、智能反色（深浅主题）。
+     v4.9 病根：环境色采样到深色背景（近黑）直接当光晕色，等于没光；
+       且 alpha .58 在深底上就是实心黑条。v4.9.1：JS 把环境色提亮到
+       可见明度/饱和，alpha 映射下调真通透，光晕同时进表面 tint。 */
+  #dfy-toolbar{
+    --dfy-amb-l:rgba(37,211,102,.55); --dfy-amb-r:rgba(64,156,255,.50);
+    --dfy-amb-l-soft:rgba(37,211,102,.20); --dfy-amb-r-soft:rgba(64,156,255,.18);
+    --dfy-amb-c:rgba(190,220,255,.26);
+    -webkit-backdrop-filter:blur(var(--dfy-blur,16px)) saturate(var(--dfy-sat,160%)) brightness(1.08) !important;
+    backdrop-filter:blur(var(--dfy-blur,16px)) saturate(var(--dfy-sat,160%)) brightness(1.08) !important;
+    background:
+      radial-gradient(430px 150px at var(--dfy-lx,50%) -80%, rgba(255,255,255,.22), rgba(255,255,255,0) 70%),
+      radial-gradient(58% 190% at 6% 50%, var(--dfy-amb-l-soft), rgba(0,0,0,0) 72%),
+      radial-gradient(58% 190% at 94% 50%, var(--dfy-amb-r-soft), rgba(0,0,0,0) 72%),
+      linear-gradient(115deg, rgba(255,255,255,.13), rgba(255,255,255,0) 42%),
+      linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.03) 45%, rgba(0,0,0,.10)),
+      rgba(19,23,27,var(--dfy-alpha,.44)) !important;
+    border:1px solid rgba(255,255,255,.30) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.68),
+      inset 0 -1px 0 rgba(255,255,255,.20),
+      inset 1px 0 0 rgba(255,255,255,.22),
+      inset -1px 0 0 rgba(255,255,255,.22),
+      inset 0 -16px 24px rgba(0,0,0,.16),
+      0 18px 44px rgba(0,0,0,.36), 0 4px 14px rgba(0,0,0,.22),
+      0 10px 46px -8px var(--dfy-amb-l), 0 10px 46px -8px var(--dfy-amb-r) !important;
+  }
+  html.dfy-refract #dfy-toolbar{
+    -webkit-backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,15px)) saturate(var(--dfy-sat,158%)) brightness(1.07) !important;
+    backdrop-filter:url(#dfy-glass-bar) blur(var(--dfy-blur,15px)) saturate(var(--dfy-sat,158%)) brightness(1.07) !important;
+  }
+  /* 环境光漫溢：大范围、低饱和色光从工具栏向外渗，颜色随内容（JS 提亮后） */
+  #dfy-toolbar::before{
+    inset:-72px -64px !important; filter:blur(44px) saturate(135%) !important;
+    opacity:1 !important; mix-blend-mode:normal !important;
+    background:
+      radial-gradient(50% 155% at 16% 50%, var(--dfy-amb-l), rgba(0,0,0,0) 74%),
+      radial-gradient(50% 155% at 84% 50%, var(--dfy-amb-r), rgba(0,0,0,0) 74%),
+      radial-gradient(64% 135% at 50% 50%, var(--dfy-amb-c), rgba(0,0,0,0) 80%) !important;
+  }
+  /* 边缘流光 rim：光沿玻璃边流动，顶边恒亮（镜面），无 RGB 色散=无彩虹 */
+  #dfy-toolbar::after{
+    opacity:1 !important;
+    background:conic-gradient(from var(--dfy-ang) at 50% 50%,
+      rgba(255,255,255,.10), var(--dfy-amb-l) 16%, rgba(255,255,255,.85) 29%,
+      rgba(255,255,255,.10) 45%, var(--dfy-amb-r) 65%, rgba(255,255,255,.65) 79%,
+      rgba(255,255,255,.10)) !important;
+  }
+  /* 按压触点光晕（HarmonyOS interactive / lightEffect） */
+  #dfy-toolbar > button:active::after{ opacity:.85 !important; }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      radial-gradient(430px 150px at var(--dfy-lx,50%) -80%, rgba(255,255,255,.65), rgba(255,255,255,0) 70%),
+      radial-gradient(58% 190% at 6% 50%, var(--dfy-amb-l-soft), rgba(0,0,0,0) 72%),
+      radial-gradient(58% 190% at 94% 50%, var(--dfy-amb-r-soft), rgba(0,0,0,0) 72%),
+      linear-gradient(115deg, rgba(255,255,255,.45), rgba(255,255,255,0) 42%),
+      linear-gradient(180deg, rgba(255,255,255,.40), rgba(255,255,255,.12) 45%, rgba(0,0,0,.03)),
+      rgba(244,247,250,var(--dfy-alpha-l,.47)) !important;
+    border:1px solid rgba(255,255,255,.78) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 -1px 0 rgba(0,0,0,.08),
+      inset 1px 0 0 rgba(255,255,255,.65),
+      inset -1px 0 0 rgba(255,255,255,.65),
+      0 18px 44px rgba(31,38,52,.20), 0 4px 14px rgba(31,38,52,.12),
+      0 10px 46px -8px var(--dfy-amb-l), 0 10px 46px -8px var(--dfy-amb-r) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]::before{ opacity:.72 !important; }
+  /* PI/话术 ULTRA_THICK 实色可读不变（上方 v4.8 规则继续生效） */
+
 
 
 `;
@@ -1721,6 +1802,31 @@
     window.__dfyPageHookInstalled = true;
     var captures = []; // {id, src, blob, type, time, duration, size}
     var seq = 0;
+    // v4.9.1 静默翻译：内容脚本抓取前 armSilent，窗口内任何 play() 在出声前
+    // 同步静音（muted+volume=0），抓完 pauseAll 暂停并恢复原音量——翻译不出声，
+    // 用户之后手动播放不受影响。
+    var silentUntil = 0, silentEls = [];
+    function silence(el) {
+      if (!el || Date.now() > silentUntil) return;
+      try {
+        if (!el.__dfySilent) {
+          el.__dfySilent = true;
+          el.__dfyPrevMuted = el.muted; el.__dfyPrevVol = el.volume;
+          silentEls.push(el);
+        }
+        el.muted = true; el.volume = 0;
+      } catch (e) { /* ignore */ }
+    }
+    function unsilenceAll() {
+      silentEls.forEach(function (el) {
+        try {
+          el.muted = !!el.__dfyPrevMuted;
+          el.volume = (typeof el.__dfyPrevVol === 'number' && el.__dfyPrevVol > 0) ? el.__dfyPrevVol : 1;
+          el.__dfySilent = false;
+        } catch (e) { /* ignore */ }
+      });
+      silentEls = [];
+    }
     function meta(c) {
       return { id: c.id, src: c.src || '', type: c.type || '', time: c.time,
                lastPlay: c.lastPlay || 0,
@@ -1769,12 +1875,12 @@
         if (src) addCapture({ src: src, play: !!isPlay, duration: isFinite(el.duration) ? el.duration : 0 });
       };
       el.addEventListener('loadedmetadata', function () { record(false); });
-      el.addEventListener('play', function () { record(true); });
+      el.addEventListener('play', function () { silence(el); record(true); });
       record();
     }
     try {
       var origPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () { watchMedia(this); return origPlay.apply(this, arguments); };
+      HTMLMediaElement.prototype.play = function () { silence(this); watchMedia(this); return origPlay.apply(this, arguments); };
     } catch (e) { /* ignore */ }
     try {
       var OrigAudio = window.Audio;
@@ -1810,8 +1916,17 @@
         window.postMessage(payload, location.origin);
       };
       if (ev.data.cmd === 'list') { reply({ ok: true, captures: captures.map(meta) }); return; }
+      if (ev.data.cmd === 'armSilent') {
+        silentUntil = Date.now() + (ev.data.ms || 9000);
+        document.querySelectorAll('audio').forEach(silence);
+        setTimeout(function () { if (Date.now() > silentUntil) unsilenceAll(); }, (ev.data.ms || 9000) + 300);
+        reply({ ok: true }); return;
+      }
       if (ev.data.cmd === 'pauseAll') {
+        silentUntil = 0;
         document.querySelectorAll('audio').forEach(function (a) { try { a.pause(); } catch (e) { /* ignore */ } });
+        silentEls.forEach(function (a) { try { a.pause(); } catch (e) { /* ignore */ } });
+        unsilenceAll();
         reply({ ok: true }); return;
       }
       if (ev.data.cmd === 'get') {
@@ -1972,8 +2087,10 @@
     if (/暂停|pause|пауза/i.test(label)) { // 正在播：先停，再重新点，制造本次播放事件
       playBtn.click(); await sleep(80);
     }
+    // v4.9.1 静默：先武装页面钩子静音窗口，再点播放——抓音频不出声。
+    await dfyHookRequest('armSilent', { ms: 9000 }, 600);
     const clickAt = Date.now();
-    playBtn.click(); // 只点这一条气泡的播放
+    playBtn.click(); // 只点这一条气泡的播放（已被钩子静音）
     const rejected = new Set();
     let blob = null;
     let domTriedSrc = '';
@@ -3873,10 +3990,24 @@
       }
       return best;
     };
-    const boost = ([r, g, b], a) => {
-      const mx = Math.max(r, g, b, 1), k = Math.min(1.55, 205 / mx);
-      const c = [r, g, b].map((v) => Math.min(255, Math.round(v * k)));
-      return 'rgba(' + c.join(',') + ',' + a + ')';
+    // v4.9.1：采样色多为深色背景（近黑），直接当光晕色等于没光（v4.9 病根）。
+    // 转 HSL 后把明度抬到可见区、饱和补足；无色背景用 WhatsApp 绿/青蓝兜底色相。
+    const boost = ([r, g, b], a, fallbackHue) => {
+      r /= 255; g /= 255; b /= 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      let h = fallbackHue, satH = 0, l = (mx + mn) / 2;
+      if (d > 0.02) {
+        satH = d / (1 - Math.abs(2 * l - 1) || 1);
+        if (mx === r) h = 60 * (((g - b) / d) % 6);
+        else if (mx === g) h = 60 * ((b - r) / d + 2);
+        else h = 60 * ((r - g) / d + 4);
+        if (h < 0) h += 360;
+      }
+      if (satH < 0.14) { h = fallbackHue; satH = 0.62; }
+      satH = Math.max(0.52, Math.min(0.85, satH));
+      l = Math.max(0.52, Math.min(0.62, l));
+      return 'hsla(' + Math.round(h) + ',' + Math.round(satH * 100) + '%,' +
+        Math.round(l * 100) + '%,' + a + ')';
     };
     let iv = 0;
     const tick = () => {
@@ -3886,8 +4017,14 @@
       const y = Math.max(8, r.top - 34);
       const L = sample(r.left + r.width * 0.22, y) || sample(r.left + 30, r.top - 90);
       const R = sample(r.left + r.width * 0.78, y) || sample(r.right - 30, r.top - 90);
-      if (L) bar.style.setProperty('--dfy-amb-l', boost(L, .40));
-      if (R) bar.style.setProperty('--dfy-amb-r', boost(R, .36));
+      if (L) {
+        bar.style.setProperty('--dfy-amb-l', boost(L, .55, 145));
+        bar.style.setProperty('--dfy-amb-l-soft', boost(L, .20, 145));
+      }
+      if (R) {
+        bar.style.setProperty('--dfy-amb-r', boost(R, .50, 205));
+        bar.style.setProperty('--dfy-amb-r-soft', boost(R, .18, 205));
+      }
     };
     tick();
     iv = setInterval(tick, 2600);
@@ -4035,10 +4172,10 @@
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
-    const alpha = 0.80 - 0.28 * t;          // .80 -> .52（磨砂 tint，面板实色不受影响）
-    const blur = (20 - 6 * t).toFixed(1);   // 20px -> 14px（磨砂柔化折射边，无彩边）
-    const sat = Math.round(104 + 6 * t);    // 104% -> 110%（低饱和，不放大背景颜色）
-    const bright = (1.0 + 0.03 * t).toFixed(3);
+    const alpha = 0.66 - 0.34 * t;          // .66 -> .32（真通透，内容透出；面板实色不受影响）
+    const blur = (18 - 5 * t).toFixed(1);   // 18px -> 13px（Apple 配方 blur+saturate+brightness）
+    const sat = Math.round(148 + 22 * t);   // 148% -> 170%（玻璃厚度感；单通道折射无色散，不出彩虹）
+    const bright = (1.05 + 0.05 * t).toFixed(3);
     const root = document.documentElement.style;
     root.setProperty('--dfy-alpha', alpha.toFixed(3));
     root.setProperty('--dfy-alpha-l', Math.max(0.15, Math.min(0.96, alpha + 0.03)).toFixed(3));

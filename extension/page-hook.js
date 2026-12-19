@@ -1,12 +1,38 @@
-// WhatsApp 翻译助手页面世界钩子（MAIN world, document_start）
+// WhatsApp 翻译助手页面世界钩子（MAIN world, document_start）v4.9.1
 // WhatsApp 语音解密后常只存在于页面 JS 的 Audio/blob 里，内容脚本隔离世界抓不到；
 // 这里 hook createObjectURL/play/Audio 留住音频，内容脚本经 postMessage 取走。
+// v4.9.1：armSilent 静默窗口——翻译抓取时播放瞬间静音、抓完恢复，不出声。
 // 由 content.js 中同名函数生成，保持同步请改 content.js 后重新生成。
 function dfyPageHookMain() {
   if (window.__dfyPageHookInstalled) return;
   window.__dfyPageHookInstalled = true;
   var captures = []; // {id, src, blob, type, time, duration, size}
   var seq = 0;
+  // v4.9.1 静默翻译：内容脚本抓取前 armSilent，窗口内任何 play() 在出声前
+  // 同步静音（muted+volume=0），抓完 pauseAll 暂停并恢复原音量——翻译不出声，
+  // 用户之后手动播放不受影响。
+  var silentUntil = 0, silentEls = [];
+  function silence(el) {
+    if (!el || Date.now() > silentUntil) return;
+    try {
+      if (!el.__dfySilent) {
+        el.__dfySilent = true;
+        el.__dfyPrevMuted = el.muted; el.__dfyPrevVol = el.volume;
+        silentEls.push(el);
+      }
+      el.muted = true; el.volume = 0;
+    } catch (e) { /* ignore */ }
+  }
+  function unsilenceAll() {
+    silentEls.forEach(function (el) {
+      try {
+        el.muted = !!el.__dfyPrevMuted;
+        el.volume = (typeof el.__dfyPrevVol === 'number' && el.__dfyPrevVol > 0) ? el.__dfyPrevVol : 1;
+        el.__dfySilent = false;
+      } catch (e) { /* ignore */ }
+    });
+    silentEls = [];
+  }
   function meta(c) {
     return { id: c.id, src: c.src || '', type: c.type || '', time: c.time,
              lastPlay: c.lastPlay || 0,
@@ -55,12 +81,12 @@ function dfyPageHookMain() {
       if (src) addCapture({ src: src, play: !!isPlay, duration: isFinite(el.duration) ? el.duration : 0 });
     };
     el.addEventListener('loadedmetadata', function () { record(false); });
-    el.addEventListener('play', function () { record(true); });
+    el.addEventListener('play', function () { silence(el); record(true); });
     record();
   }
   try {
     var origPlay = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () { watchMedia(this); return origPlay.apply(this, arguments); };
+    HTMLMediaElement.prototype.play = function () { silence(this); watchMedia(this); return origPlay.apply(this, arguments); };
   } catch (e) { /* ignore */ }
   try {
     var OrigAudio = window.Audio;
@@ -96,8 +122,17 @@ function dfyPageHookMain() {
       window.postMessage(payload, location.origin);
     };
     if (ev.data.cmd === 'list') { reply({ ok: true, captures: captures.map(meta) }); return; }
+    if (ev.data.cmd === 'armSilent') {
+      silentUntil = Date.now() + (ev.data.ms || 9000);
+      document.querySelectorAll('audio').forEach(silence);
+      setTimeout(function () { if (Date.now() > silentUntil) unsilenceAll(); }, (ev.data.ms || 9000) + 300);
+      reply({ ok: true }); return;
+    }
     if (ev.data.cmd === 'pauseAll') {
+      silentUntil = 0;
       document.querySelectorAll('audio').forEach(function (a) { try { a.pause(); } catch (e) { /* ignore */ } });
+      silentEls.forEach(function (a) { try { a.pause(); } catch (e) { /* ignore */ } });
+      unsilenceAll();
       reply({ ok: true }); return;
     }
     if (ev.data.cmd === 'get') {
@@ -115,4 +150,4 @@ function dfyPageHookMain() {
     }
   });
 }
-(dfyPageHookMain)();
+(function(){ dfyPageHookMain(); })();
