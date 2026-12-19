@@ -1901,36 +1901,38 @@
   // WhatsApp 输入框是 Lexical 编辑器：直接改 textContent 会被它按内部状态还原
   // （v2.5 实测：提示“已译好”但中文原样还在）。必须走它认的输入通道，
   // 每种策略后回读校验，成功才算数；全失败返回 false，调用方如实报错。
-  function setComposerText(el, text) {
+  const dfySleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function clearComposer(el) {
+    for (let i = 0; i < 4; i++) {
+      if (!composerText(el)) return true;
+      selectAllIn(el);
+      try { document.execCommand('delete', false, null); } catch (e) {}
+      await dfySleep(70);
+      if (!composerText(el)) return true;
+      selectAllIn(el);
+      el.dispatchEvent(new InputEvent('beforeinput', {bubbles:true,cancelable:true,inputType:'deleteContentBackward',data:null}));
+      await dfySleep(70);
+    }
+    return !composerText(el);
+  }
+  async function setComposerText(el, text) {
     const want = normCmp(text);
-    const ok = () => composerText(el) === want;
+    if (composerText(el) === want) return true;
     const strategies = [
-      () => { selectAllIn(el); document.execCommand('insertText', false, text); },
-      () => { // 先删后插（某些 Lexical 版本对整段替换不处理）
-        selectAllIn(el);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, text);
-      },
-      () => { // beforeinput：Lexical 的主输入通道
-        selectAllIn(el);
-        el.dispatchEvent(new InputEvent('beforeinput', {
-          bubbles: true, cancelable: true, inputType: 'insertText', data: text,
-        }));
-      },
-      () => { // paste 事件：Lexical 处理粘贴时会写入内部状态
-        selectAllIn(el);
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        el.dispatchEvent(new ClipboardEvent('paste', {
-          bubbles: true, cancelable: true, clipboardData: dt,
-        }));
-      },
+      () => document.execCommand('insertText', false, text),
+      () => el.dispatchEvent(new InputEvent('beforeinput', {bubbles:true,cancelable:true,inputType:'insertText',data:text})),
+      () => { const dt=new DataTransfer(); dt.setData('text/plain',text);
+        el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt})); },
     ];
     for (const run of strategies) {
-      try { run(); } catch (e) { /* 试下一种 */ }
-      if (ok()) return true;
+      if (!(await clearComposer(el))) return false; // 非空绝不插入，防重复拼接
+      el.focus();
+      try { run(); } catch (e) {}
+      await dfySleep(140); // 等 Lexical 异步落字再校验，避免连插
+      if (composerText(el) === want) return true;
+      await clearComposer(el); // 不精确就全清，下一种策略从空框开始
     }
-    return ok();
+    return composerText(el) === want;
   }
   let toastTimer = null;
   function showToast(bar, msg, ms) {
@@ -2045,7 +2047,7 @@
       try { text = await translate(text, 'zh-CN', outLang); }
       catch (e) { showToast(bar, '话术翻译失败，未填入'); return; }
     }
-    if (setComposerText(el, text)) {
+    if (await setComposerText(el, text)) {
       showToast(bar, asChinese ? '已填入中文，检查后点发送'
         : '已填入' + outLangName() + '话术，检查后点发送');
       togglePhrasePanel(bar, false);
@@ -3167,7 +3169,7 @@
         const el = getComposer();
         if (!el) { showToast(bar, '先打开一个聊天'); return; }
         const langName = { ru: '俄文', en: '英文', zh: '中文' }[piSummaryLang(d)];
-        if (setComposerText(el, piSummary(d))) {
+        if (await setComposerText(el, piSummary(d))) {
           await savePi(bar, d, true);
           togglePiPanel(bar, false);
           showToast(bar, langName + '摘要已填入，检查后点发送');
@@ -3850,11 +3852,11 @@
       btnGo.disabled = true; goLabel.textContent = '翻译中…';
       try {
         const out = await translate(text, 'zh-CN', outLang);
-        if (setComposerText(el, out)) {
+        if (await setComposerText(el, out)) {
           showToast(bar, '已译成' + outLangName() + '，检查后点发送');
         } else {
           // 回读校验没通过：绝不谎报已译。尝试把原文写回，避免输入框留半截译文。
-          if (composerText(el) !== normCmp(text)) setComposerText(el, text);
+          if (composerText(el) !== normCmp(text)) await setComposerText(el, text);
           showToast(bar, '译文没写进输入框，原文保留，请重试');
         }
       } catch (e) {
