@@ -1,4 +1,11 @@
-# WhatsApp 翻译助手 v5.0.0（大肥鱼）
+# WhatsApp 翻译助手 v5.0.1（大肥鱼）
+
+## v5.0.1 根治更新提示循环
+
+- 根因：扩展重载后旧 content 成孤儿脚本，定时扫描重建/重绘旧工具栏的「更新 vX」。
+- DOM 代际令牌：新版注入写代际，旧版发现代际已换自 teardown，永不再碰工具栏。
+- ensureToolbar/绘制校验工具栏版本，旧栏拆掉重建；已装版本三处持久化互读
+  （localStorage/chrome.storage/助手 .installed-version 原子写+回读校验）。
 
 ## v5.0.0 PI 生成语言快捷选择
 

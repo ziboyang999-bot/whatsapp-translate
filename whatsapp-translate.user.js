@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.0.0
+// @version      5.0.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,11 @@
 
 
 
-// WhatsApp 翻译助手 v5.0.0（大肥鱼）
+// WhatsApp 翻译助手 v5.0.1（大肥鱼）
+// v5.0.1：根治更新提示循环——扩展重载后旧 content 成孤儿脚本，其定时扫描会
+// 重建/重绘旧工具栏的「更新 vX」按钮。加 DOM 代际令牌：新版注入写代际，
+// 旧版每次扫描/绘制前发现代际已换就自 teardown，绝不再碰工具栏；
+// ensureToolbar/paintUpdateBtn 校验工具栏版本，旧栏直接拆掉重建。
 // v5.0.0：「生成 PI PDF」按钮旁加生成语言快捷选择（纯英/纯俄/英俄/中英/中俄），
 // 与表单顶部选择同步、自动记住，PDF/打印/摘要同步。
 // v4.9.9：玻璃通透质感终版精修——tint 更薄、blur 更细、对比微提，
@@ -82,7 +86,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.0.0';
+  const DFY_VERSION = '5.0.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -96,6 +100,24 @@
   document.documentElement.classList.remove('dfy-refract');
   const dfyDisposers = []; // teardown 注册表：更新重注入时逐个停掉
   const dfyOnDispose = (fn) => { dfyDisposers.push(fn); };
+  // v5.0.1 代际令牌（DOM 共享，跨 isolated world/孤儿脚本都看得见）：
+  // 扩展重载后旧 content 成孤儿，window 守卫在旧世界里新版看不见，旧版
+  // 定时扫描会重建旧工具栏/把新按钮重绘成「更新 v旧版」——更新提示循环根因。
+  const DFY_GEN = DFY_VERSION + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  try { document.documentElement.dataset.dfyGen = DFY_GEN; } catch (e) {}
+  let dfyDead = false;
+  const dfyAlive = () => {
+    if (dfyDead) return false;
+    try {
+      const g = document.documentElement.dataset.dfyGen;
+      if (g && g !== DFY_GEN) { // 已有新版接管：自 teardown，永不再碰 UI
+        dfyDead = true;
+        dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) {} });
+        return false;
+      }
+    } catch (e) {}
+    return true;
+  };
 
   // ---------- v2.5 UI 样式（仅外观；动画只用 opacity，不引起布局跳动） ----------
   const DFY_CSS = `
@@ -4210,6 +4232,14 @@
     return false;
   };
   dfyRefreshOwnVersion();
+  // 后台持久化的已装版本（dfy-reload 时写入）前端也要读，localStorage 被清也不丢
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get('dfyInstalledVersion', (got) => {
+        if (got && got.dfyInstalledVersion) { dfyRefreshOwnVersion(String(got.dfyInstalledVersion)); paintUpdateBtn(); }
+      });
+    }
+  } catch (e) {}
   function setUpdateBtnLabel(btn, text) {
     let label = btn.querySelector('.dfy-upd-label');
     if (!label) {
@@ -4227,7 +4257,10 @@
   }
   let dfyChecking = false;
   function paintUpdateBtn() {
+    if (!dfyAlive()) return;
     dfyRefreshOwnVersion();
+    const barEl = document.getElementById('dfy-toolbar');
+    if (barEl && barEl.dataset.dfyV && barEl.dataset.dfyV !== DFY_VERSION) return; // 旧栏不画
     const btn = document.querySelector('#dfy-toolbar .dfy-update-btn');
     if (!btn || dfyUpdating) return;
     btn.classList.remove('dfy-updating');
@@ -4276,6 +4309,8 @@
     try {
       const r = await helperRequest('update-check', null, !!manual);
       const u = (r && r.update) || {};
+      // 助手磁盘 manifest/.installed-version 是已装真相：比前端记录新就采纳
+      if (u.current) dfyRefreshOwnVersion(String(u.current));
       // 旧助手可能没有 update 字段/ configured 字段：当作旧版提示，不假装最新
       if (!r || !r.update) {
         return { error: '语音助手版本太旧（v' + (helperVer || '未知') + '），不支持新版查更新', helperVer };
@@ -4295,6 +4330,7 @@
     }
   }
   async function checkForUpdate(manual) {
+    if (!dfyAlive()) return null;
     // 自动查每天最多一次（手动点「检查更新」随时可查，并重置每日计时）
     try {
       const last = +localStorage.getItem('dfyLastUpdateCheck') || 0;
@@ -4715,6 +4751,7 @@
     const composer = getComposer();
     let bar = document.getElementById('dfy-toolbar');
     if (!composer) { if (bar) bar.style.display = 'none'; return; }
+    if (bar && bar.dataset.dfyV !== DFY_VERSION) { bar.remove(); bar = null; } // 旧版残留栏拆掉重建
     if (bar) { positionToolbar(bar); return; }
     ensureStyle();
     bar = document.createElement('div');
@@ -4965,6 +5002,7 @@
 
   let timer = null;
   function scan() {
+    if (!dfyAlive()) return;
     try {
       if (autoTranslate) collectRows().forEach(processRow);
       scanVoice();

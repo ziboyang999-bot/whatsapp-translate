@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "5.0.0"
+VERSION = "5.0.1"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -850,11 +850,17 @@ def _apply_update_inner():
                               f"安装中 {_i + 1}/{len(names)}：{n}",
                               done=_i + 1, total=len(names), current=n)
         _update_cache.update(at=0, data=None)
+        # 已装记录原子写+回读校验：写丢了下次查更新又会提示同一版（循环）
         try:
-            with open(_installed_version_file(), "w", encoding="utf-8") as f:
+            _iv = _installed_version_file()
+            with open(_iv + ".tmp", "w", encoding="utf-8") as f:
                 f.write(str(new_ver))
+            os.replace(_iv + ".tmp", _iv)
         except Exception:
             pass
+        _disk_ver = current_extension_version(ext_dir)
+        if _ver_tuple(_disk_ver) < _ver_tuple(new_ver):
+            raise UpdateError(f"更新后磁盘版本仍是 {_disk_ver}，未真正覆盖到 {new_ver}")
         print(f"updated {info['current']} -> {new_ver}, backup: {backup}", flush=True)
         result = {"ok": True, "updated": True, "from": info["current"], "to": new_ver,
                   "backup": backup, "helper_updated": helper_updated,

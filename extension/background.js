@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v4.9.0
+// WhatsApp 翻译助手 background service worker v5.0.1
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 // v4.5.0 免刷新更新：更新覆盖文件后 content 请求 dfy-reload，这里先记下
@@ -36,6 +36,9 @@ async function helperFetch(path, opts, timeoutMs) {
 // 注入前在隔离世界清旧版：有 teardown 就调它；没有（4.4 及更早）兜底删节点+清守卫，
 // 否则旧守卫会让新版 content 直接 return，工具栏还是旧的。
 function dfyCleanupOldInTab() {
+  // 先换代际令牌：孤儿旧 content 下次扫描发现代际已换会自 teardown，
+  // 不再重建旧工具栏/重绘「更新 v旧版」（更新提示循环根因，v5.0.1）
+  try { document.documentElement.dataset.dfyGen = 'reloading-' + Date.now(); } catch (e) {}
   try {
     if (typeof window.__dfyWaTranslateCleanup === 'function') window.__dfyWaTranslateCleanup();
   } catch (e) { /* ignore */ }
