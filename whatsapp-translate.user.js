@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.6.2
+// @version      4.6.3
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,8 +9,9 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.6.2（大肥鱼）
-// v4.6.2：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
+// WhatsApp 翻译助手 v4.6.4（大肥鱼）
+// v4.6.4：沉浸光去热点——环境光改居中宽幅均匀低亮、不跟随指针，消除检查更新/设置处亮斑；
+// v4.6.3：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
 // v4.6.1：查更新多路新鲜镜像+唯一清单名，CDN 缓存停旧版也能查到新版（UI 同 v4.6.0 去彩虹纹——单通道折射（删 RGB 色散/红蓝边缘光/彩色光晕/噪点），高级通透清玻璃；
 // 「检查更新」与「更新」合并为一个按钮（检查更新→更新 vX→更新中 x%→更新完成）。
 // v4.5.3：语音提速（默认 base 模型+按所选语种直转不自动识别+内存解码，目标总耗时3-5秒）+助手静默启动无窗口。
@@ -52,7 +53,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.6.2';
+  const DFY_VERSION = '4.6.4';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -891,7 +892,7 @@
     backdrop-filter:blur(18px) saturate(100%) !important;
   }
 
-  /* ===== v4.6.2 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
+  /* ===== v4.6.4 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
          Huawei immersive light：环境光晕从内容溢出、柔光跟随指针。面板实色不变。 ===== */
   #dfy-toolbar{
     background:
@@ -952,6 +953,32 @@
       inset 0 -1px 0 rgba(0,0,0,.06),
       0 24px 60px rgba(31,38,52,.24),
       0 6px 20px rgba(31,38,52,.14) !important;
+  }
+
+  /* ===== v4.6.4 沉浸光去热点：环境光改居中宽幅均匀低亮，不跟随指针 =====
+     旧版双径向光晕+指针镜面光叠加，指针停右侧时在检查更新/设置上形成亮斑。
+     新版：单层居中椭圆光晕、alpha 大幅降低、无呼吸动画；工具栏本体只留
+     均匀上下渐变，::after 只留均匀顶部 sheen。按钮自身 hover 高光保留。 */
+  #dfy-toolbar{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.02) 42%, rgba(0,0,0,.08)),
+      rgba(29,29,33,var(--dfy-alpha,.55)) !important;
+  }
+  #dfy-toolbar::before{
+    inset:-18px -10px !important; filter:blur(34px) !important; opacity:1 !important;
+    animation:none !important;
+    background:radial-gradient(72% 150% at 50% 50%, rgba(235,240,248,.10), rgba(235,240,248,0) 72%) !important;
+  }
+  #dfy-toolbar::after{
+    background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 34%) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.30), rgba(255,255,255,.08) 42%, rgba(0,0,0,.04)),
+      rgba(249,249,251,var(--dfy-alpha-l,.58)) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]::before{
+    background:radial-gradient(72% 150% at 50% 50%, rgba(255,255,255,.16), rgba(255,255,255,0) 72%) !important;
   }
 
 `;
@@ -1912,36 +1939,38 @@
   // WhatsApp 输入框是 Lexical 编辑器：直接改 textContent 会被它按内部状态还原
   // （v2.5 实测：提示“已译好”但中文原样还在）。必须走它认的输入通道，
   // 每种策略后回读校验，成功才算数；全失败返回 false，调用方如实报错。
-  function setComposerText(el, text) {
+  const dfySleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function clearComposer(el) {
+    for (let i = 0; i < 4; i++) {
+      if (!composerText(el)) return true;
+      selectAllIn(el);
+      try { document.execCommand('delete', false, null); } catch (e) {}
+      await dfySleep(70);
+      if (!composerText(el)) return true;
+      selectAllIn(el);
+      el.dispatchEvent(new InputEvent('beforeinput', {bubbles:true,cancelable:true,inputType:'deleteContentBackward',data:null}));
+      await dfySleep(70);
+    }
+    return !composerText(el);
+  }
+  async function setComposerText(el, text) {
     const want = normCmp(text);
-    const ok = () => composerText(el) === want;
+    if (composerText(el) === want) return true;
     const strategies = [
-      () => { selectAllIn(el); document.execCommand('insertText', false, text); },
-      () => { // 先删后插（某些 Lexical 版本对整段替换不处理）
-        selectAllIn(el);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, text);
-      },
-      () => { // beforeinput：Lexical 的主输入通道
-        selectAllIn(el);
-        el.dispatchEvent(new InputEvent('beforeinput', {
-          bubbles: true, cancelable: true, inputType: 'insertText', data: text,
-        }));
-      },
-      () => { // paste 事件：Lexical 处理粘贴时会写入内部状态
-        selectAllIn(el);
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        el.dispatchEvent(new ClipboardEvent('paste', {
-          bubbles: true, cancelable: true, clipboardData: dt,
-        }));
-      },
+      () => document.execCommand('insertText', false, text),
+      () => el.dispatchEvent(new InputEvent('beforeinput', {bubbles:true,cancelable:true,inputType:'insertText',data:text})),
+      () => { const dt=new DataTransfer(); dt.setData('text/plain',text);
+        el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:dt})); },
     ];
     for (const run of strategies) {
-      try { run(); } catch (e) { /* 试下一种 */ }
-      if (ok()) return true;
+      if (!(await clearComposer(el))) return false; // 非空绝不插入，防重复拼接
+      el.focus();
+      try { run(); } catch (e) {}
+      await dfySleep(140); // 等 Lexical 异步落字再校验，避免连插
+      if (composerText(el) === want) return true;
+      await clearComposer(el); // 不精确就全清，下一种策略从空框开始
     }
-    return ok();
+    return composerText(el) === want;
   }
   let toastTimer = null;
   function showToast(bar, msg, ms) {
@@ -2056,7 +2085,7 @@
       try { text = await translate(text, 'zh-CN', outLang); }
       catch (e) { showToast(bar, '话术翻译失败，未填入'); return; }
     }
-    if (setComposerText(el, text)) {
+    if (await setComposerText(el, text)) {
       showToast(bar, asChinese ? '已填入中文，检查后点发送'
         : '已填入' + outLangName() + '话术，检查后点发送');
       togglePhrasePanel(bar, false);
@@ -3178,7 +3207,7 @@
         const el = getComposer();
         if (!el) { showToast(bar, '先打开一个聊天'); return; }
         const langName = { ru: '俄文', en: '英文', zh: '中文' }[piSummaryLang(d)];
-        if (setComposerText(el, piSummary(d))) {
+        if (await setComposerText(el, piSummary(d))) {
           await savePi(bar, d, true);
           togglePiPanel(bar, false);
           showToast(bar, langName + '摘要已填入，检查后点发送');
@@ -3361,7 +3390,7 @@
     const tick = () => {
       if (finished) return;
       const waited = Math.round((Date.now() - t0) / 1000);
-      const local = Math.min(90, 3 + waited * 3);
+      const local = Math.min(60, 3 + waited * 4); // 真实进度优先，本地兜底不再冲到90%假卡
       const pct = setPct(Math.max(helperPct, local));
       btn.title = '正在更新…已等 ' + waited + ' 秒（' + pct + '%）';
     };
@@ -3414,7 +3443,7 @@
             await new Promise((res) => setTimeout(res, 1000));
           }
         }
-        for (let n = 3; n >= 1; n--) {
+        for (let n = 1; n >= 1; n--) {
           setPct(100, '更新完成');
           btn.title = '已更新到 v' + r.to + '，' + n + ' 秒后原地切换新版。' + note;
           await new Promise((res) => setTimeout(res, 1000));
@@ -3861,11 +3890,11 @@
       btnGo.disabled = true; goLabel.textContent = '翻译中…';
       try {
         const out = await translate(text, 'zh-CN', outLang);
-        if (setComposerText(el, out)) {
+        if (await setComposerText(el, out)) {
           showToast(bar, '已译成' + outLangName() + '，检查后点发送');
         } else {
           // 回读校验没通过：绝不谎报已译。尝试把原文写回，避免输入框留半截译文。
-          if (composerText(el) !== normCmp(text)) setComposerText(el, text);
+          if (composerText(el) !== normCmp(text)) await setComposerText(el, text);
           showToast(bar, '译文没写进输入框，原文保留，请重试');
         }
       } catch (e) {
