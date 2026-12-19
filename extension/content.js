@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v4.5.1（大肥鱼）
+// WhatsApp 翻译助手 v4.5.2（大肥鱼）
+// v4.5.2：玻璃通透滑杆从工具栏收进「设置」齿轮按钮的玻璃弹出面板，工具栏更干净；滑杆+百分比自动记住。
 // v4.5.1：去掉单独的更新进度卡，进度只显示在工具栏更新按钮里（更新中 x% + 按钮内填充条），失败只弹 toast。
 // v4.5.0：发文语种改下拉选择（俄/英/乌兹别克/哈萨克/吉尔吉斯/塔吉克/土耳其/阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德/中文，选择记住）；
 // 更新后免刷新 WhatsApp——扩展重载后后台自动把新版 content/page-hook 重注入已打开的 WhatsApp 标签页，旧版先 teardown 清理，工具栏原地换新。
@@ -36,7 +37,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.5.1';
+  const DFY_VERSION = '4.5.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -61,7 +62,7 @@
   }
   /* 华为式沉浸光：环境光晕缓慢呼吸（极低饱和蓝灰/暖白，不抢眼） */
   @keyframes dfyHalo { from { opacity:.55; } to { opacity:1; } }
-  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast{
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-toolbar .dfy-settings-pop{
     -webkit-backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
     backdrop-filter: blur(var(--dfy-blur,26px)) saturate(var(--dfy-sat,160%)) brightness(var(--dfy-bright,1.04));
   }
@@ -296,13 +297,65 @@
     transform:scale(.93) !important;
     transition:transform .16s cubic-bezier(.34,1.56,.64,1);
   }
-  /* 玻璃通透感滑杆 */
-  #dfy-toolbar .dfy-glass-ctl{
-    display:inline-flex; align-items:center; gap:5px; flex:0 1 auto; min-width:0;
-    box-sizing:border-box; overflow:hidden;
-    padding:0 2px 0 8px; color:var(--dfy-sub); font-size:11px; white-space:nowrap;
+  /* 设置按钮 + 玻璃通透感弹出面板（v4.5.2：滑杆不再占工具栏） */
+  #dfy-toolbar .dfy-settings-wrap{ position:relative; flex:none; }
+  #dfy-toolbar .dfy-settings-btn{
+    appearance:none; flex:none; display:inline-flex; align-items:center; justify-content:center;
+    width:30px; height:28px; padding:0; border:1px solid var(--dfy-line); border-radius:999px;
+    background:rgba(255,255,255,.06); color:var(--dfy-text); cursor:pointer; font-family:inherit;
+    font-size:15px; line-height:1;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -6px 10px rgba(0,0,0,.10);
+    transition:background .18s ease, color .18s ease, transform .12s ease;
   }
-  #dfy-toolbar .dfy-glass-ctl > span{ flex:none; }
+  #dfy-toolbar .dfy-settings-btn:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-settings-btn:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-settings-wrap.dfy-open .dfy-settings-btn{
+    background:var(--dfy-inv-bg); color:var(--dfy-inv-text); border-color:transparent;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-btn{
+    background:rgba(255,255,255,.28); border-color:rgba(0,0,0,.10);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.85), inset 0 -6px 10px rgba(90,105,140,.10);
+  }
+  #dfy-toolbar .dfy-settings-pop{
+    position:absolute; right:0; bottom:calc(100% + 10px); z-index:10001;
+    display:none; width:232px; max-width:calc(100vw - 24px); box-sizing:border-box;
+    padding:14px 16px 12px; border-radius:20px; color:var(--dfy-text); text-shadow:none;
+    background:
+      radial-gradient(120% 90% at 15% 0%, rgba(255,255,255,calc(.08 + var(--dfy-glass-t,.55)*.14)), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,0) 34%),
+      rgba(26,26,30,calc(var(--dfy-alpha,.42)*.82 + .18));
+    border:1px solid rgba(255,255,255,calc(.18 + var(--dfy-glass-t,.55)*.20));
+    box-shadow:
+      inset 0 1.5px 0 rgba(255,255,255,calc(.38 + var(--dfy-glass-t,.55)*.38)),
+      inset 1px 0 0 rgba(255,96,96,.12), inset -1px 0 0 rgba(96,170,255,.16),
+      inset 0 -14px 24px rgba(0,0,0,.14),
+      0 18px 50px rgba(0,0,0,.42), 0 0 42px rgba(175,195,235,.14);
+    animation:dfyGlassIn .18s ease;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-pop{
+    background:
+      radial-gradient(120% 90% at 15% 0%, rgba(255,255,255,calc(.28 + var(--dfy-glass-t,.55)*.36)), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.22), rgba(255,255,255,0) 34%),
+      rgba(246,246,249,calc(var(--dfy-alpha-l,.45)*.82 + .18));
+    border-color:rgba(255,255,255,calc(.45 + var(--dfy-glass-t,.55)*.40));
+    box-shadow:
+      inset 0 1.5px 0 rgba(255,255,255,.95),
+      inset 1px 0 0 rgba(255,96,96,.10), inset -1px 0 0 rgba(96,170,255,.14),
+      0 18px 50px rgba(30,40,70,.22), 0 0 42px rgba(160,180,225,.16);
+  }
+  #dfy-toolbar .dfy-settings-wrap.dfy-open .dfy-settings-pop{ display:block; }
+  #dfy-toolbar .dfy-settings-head{
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    margin-bottom:13px; font-size:13px; font-weight:600; line-height:1.2;
+  }
+  #dfy-toolbar .dfy-settings-pct{
+    min-width:42px; box-sizing:border-box; padding:3px 8px; border-radius:999px; text-align:center;
+    background:rgba(127,127,127,.18); color:var(--dfy-text); font-size:11px; font-weight:600;
+    font-variant-numeric:tabular-nums;
+  }
+  #dfy-toolbar .dfy-glass-ctl{ display:block; color:var(--dfy-text); font-size:12px; }
+  #dfy-toolbar .dfy-glass-ctl > span{ display:block; margin-bottom:8px; font-weight:500; }
+  #dfy-toolbar .dfy-settings-hint{ margin-top:8px; color:var(--dfy-sub); font-size:11px; line-height:1.35; }
   #dfy-toolbar .dfy-min{ flex:none; margin-left:2px; }
   #dfy-toolbar .dfy-update-btn,#dfy-toolbar .dfy-check-btn{
     flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
@@ -318,16 +371,15 @@
   }
   @media (max-width:900px){
     #dfy-toolbar .dfy-check-btn{ display:none; }
-    #dfy-toolbar .dfy-glass-ctl{ padding-left:4px; }
   }
-  #dfy-toolbar.dfy-collapsed .dfy-glass-ctl{ display:none; }
+  #dfy-toolbar.dfy-collapsed .dfy-settings-wrap{ display:none; }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]{
-    -webkit-appearance:none; appearance:none; width:clamp(34px,7vw,76px); flex:1 1 34px; min-width:28px; max-width:76px; height:5px; border-radius:999px;
+    -webkit-appearance:none; appearance:none; width:100%; height:5px; border-radius:999px;
     background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
-    outline:none; cursor:pointer; margin:0 3px; box-sizing:border-box;
+    outline:none; cursor:pointer; margin:0; box-sizing:border-box;
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
-    -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%;
+    -webkit-appearance:none; appearance:none; width:16px; height:16px; border-radius:50%;
     background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
     border:1px solid rgba(127,127,127,.45);
     box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
@@ -335,7 +387,7 @@
   }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.08); }
   #dfy-toolbar .dfy-glass-ctl input[type="range"]::-moz-range-thumb{
-    width:14px; height:14px; border-radius:50%;
+    width:16px; height:16px; border-radius:50%;
     background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
     border:1px solid rgba(127,127,127,.45);
     box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(190,205,245,.45);
@@ -656,7 +708,7 @@
   /* ===== v4.4 实时玻璃折射：真折射（SVG 位移）替代大模糊磨砂 =====
      模糊只剩 0.8~7px 轻柔化，边缘扭曲来自 backdrop-filter:url(#dfy-glass-*)
      的 feDisplacementMap（JS 按元素尺寸生成边缘位移图）；不支持时回退轻模糊。 */
-  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast{
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,#dfy-toolbar .dfy-settings-pop{
     -webkit-backdrop-filter:blur(var(--dfy-blur,3px)) saturate(var(--dfy-sat,140%)) brightness(var(--dfy-bright,1.03));
     backdrop-filter:blur(var(--dfy-blur,3px)) saturate(var(--dfy-sat,140%)) brightness(var(--dfy-bright,1.03));
   }
@@ -3606,25 +3658,75 @@
     btnCheck.textContent = '检查更新';
     btnCheck.title = '立即多线路检查新版（绕过缓存）';
     btnCheck.onclick = () => checkForUpdate(true);
+    // 设置（v4.5.2）：通透滑杆收进齿轮按钮的玻璃弹出面板，工具栏更干净
+    const settingsWrap = document.createElement('div');
+    settingsWrap.className = 'dfy-settings-wrap';
+    const btnSettings = document.createElement('button');
+    btnSettings.type = 'button';
+    btnSettings.className = 'dfy-settings-btn';
+    btnSettings.textContent = '⚙';
+    btnSettings.title = '设置';
+    btnSettings.setAttribute('aria-label', '设置');
+    btnSettings.setAttribute('aria-haspopup', 'dialog');
+    btnSettings.setAttribute('aria-expanded', 'false');
+    const settingsPop = document.createElement('div');
+    settingsPop.className = 'dfy-settings-pop';
+    settingsPop.setAttribute('role', 'dialog');
+    settingsPop.setAttribute('aria-label', '设置');
+    const settingsHead = document.createElement('div');
+    settingsHead.className = 'dfy-settings-head';
+    const settingsTitle = document.createElement('span');
+    settingsTitle.textContent = '设置';
+    const glassPct = document.createElement('span');
+    glassPct.className = 'dfy-settings-pct';
+    settingsHead.append(settingsTitle, glassPct);
     const glassCtl = document.createElement('label');
     glassCtl.className = 'dfy-glass-ctl';
     glassCtl.title = '玻璃通透感：往右更通透（更透明+折射更强），自动记住';
     const glassLabel = document.createElement('span');
-    glassLabel.textContent = '通透';
+    glassLabel.textContent = '玻璃通透';
     const glassRange = document.createElement('input');
     glassRange.type = 'range';
     glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
     glassRange.value = String(glassTransparency());
     glassRange.setAttribute('aria-label', '玻璃通透感');
-    const glassPct = document.createElement('span');
     glassPct.textContent = glassRange.value + '%';
-    glassPct.style.cssText = 'min-width:27px;flex:none;font-variant-numeric:tabular-nums;';
     glassRange.addEventListener('input', () => {
       glassPct.textContent = glassRange.value + '%';
       applyGlassTransparency(glassRange.value);
       try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
     });
-    glassCtl.append(glassLabel, glassRange, glassPct);
+    glassCtl.append(glassLabel, glassRange);
+    const settingsHint = document.createElement('div');
+    settingsHint.className = 'dfy-settings-hint';
+    settingsHint.textContent = '往右更通透，折射更强；自动记住。';
+    settingsPop.append(settingsHead, glassCtl, settingsHint);
+    const setSettingsOpen = (open) => {
+      settingsWrap.classList.toggle('dfy-open', open);
+      btnSettings.setAttribute('aria-expanded', String(open));
+      if (open) refreshGlass();
+    };
+    btnSettings.onclick = (ev) => {
+      ev.stopPropagation();
+      const open = !settingsWrap.classList.contains('dfy-open');
+      langWrap.classList.remove('dfy-open');
+      setSettingsOpen(open);
+    };
+    const closeSettings = (ev) => {
+      if (!settingsWrap.isConnected) { document.removeEventListener('pointerdown', closeSettings, true); return; }
+      if (ev.target && ev.target.closest && ev.target.closest('.dfy-settings-wrap')) return;
+      setSettingsOpen(false);
+    };
+    const settingsEsc = (ev) => {
+      if (ev.key === 'Escape') setSettingsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeSettings, true);
+    document.addEventListener('keydown', settingsEsc, true);
+    dfyOnDispose(() => {
+      document.removeEventListener('pointerdown', closeSettings, true);
+      document.removeEventListener('keydown', settingsEsc, true);
+    });
+    settingsWrap.append(btnSettings, settingsPop);
     const btnMin = document.createElement('button');
     btnMin.type = 'button';
     btnMin.className = 'dfy-min';
@@ -3633,7 +3735,7 @@
     btnMin.onclick = () => {
       const collapsed = bar.classList.toggle('dfy-collapsed');
       btnMin.textContent = collapsed ? '译' : '–';
-      if (collapsed) { langWrap.classList.remove('dfy-open'); togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
+      if (collapsed) { langWrap.classList.remove('dfy-open'); setSettingsOpen(false); togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
       positionToolbar(bar);
     };
     btnGo.onclick = async () => {
@@ -3657,7 +3759,7 @@
       }
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
-    bar.append(langWrap, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, glassCtl, btnMin);
+    bar.append(langWrap, btnGo, btnPhrase, btnPi, btnAuto, btnMine, btnUpdate, btnCheck, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     document.body.appendChild(bar);
