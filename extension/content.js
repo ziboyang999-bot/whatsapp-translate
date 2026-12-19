@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 v3.9.0（大肥鱼）
+// WhatsApp 翻译助手 v3.9.1（大肥鱼）
+// v3.9.1：自动更新改走 jsDelivr 镜像（raw.githubusercontent 在国内 SSL 超时），旧 raw 配置自动迁移+双路回退。
 // v3.9.0：语音助手后台运行——双击启动 bat 一次即可，无黑窗口、开机自启、单实例、日志写 helper.log；新增停止/状态 bat；助手没开时提示双击启动 bat。
 // v3.8.0：自动更新——助手查固定网址的 version.json，有新版工具栏出「更新」按钮，点一下助手下载覆盖+备份，扩展自动重载（需先在 helper/update-source.json 配好固定更新网址）。
 // v3.7.4：PI 卖家/买家 WhatsApp、邮箱明确为可填项目（标签标注可填、占位为空提示、不预填示例值，旧示例邮箱自动清除）；卖家填一次自动记住，买家随历史 PI 保存。
@@ -2561,7 +2562,7 @@
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
   // 没配更新网址或助手没开时静默，不打扰。
   const DFY_OWN_VERSION = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (e) { return '3.9.0'; }
+    try { return chrome.runtime.getManifest().version; } catch (e) { return '3.9.1'; }
   })();
   let dfyUpdateInfo = null; // {latest, notes}
   const verNewer = (a, b) => {
@@ -2633,7 +2634,7 @@
     ensureStyle();
     bar = document.createElement('div');
     bar.id = 'dfy-toolbar';
-    bar.dataset.dfyV = '3.9.0';
+    bar.dataset.dfyV = '3.9.1';
     bar.dataset.dfyTheme = themeOf(getFooter() || document.body);
     const seg = document.createElement('div');
     seg.className = 'dfy-seg';

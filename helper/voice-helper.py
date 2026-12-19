@@ -13,7 +13,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 
-VERSION = "3.9.0"
+VERSION = "3.9.1"
 _CPU = os.cpu_count() or 4
 # 实测(4核)：small 4条顺序24s vs base 3并行7.4s；核多的电脑 small 才跑得动，故自适应
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or ("small" if _CPU >= 8 else "base")
@@ -105,8 +105,10 @@ def wav_to_array(path):
 
 # ---------- v3.8 自动更新 ----------
 # 原理：读同目录 update-source.json 里的 manifest_url（一个固定网址的 version.json）。
-# version.json 两种模式：files 逐文件清单（每项 path/url/sha256，GitHub raw 托管用，
-# 逐个下载校验）或旧 zip_url 整包模式；有新版就下载、备份旧文件、覆盖 extension/helper。
+# version.json 两种模式：files 逐文件清单（每项 path/url/sha256，逐个下载校验）
+# 或旧 zip_url 整包模式；有新版就下载、备份旧文件、覆盖 extension/helper。
+# v3.9.1：raw.githubusercontent 在国内 SSL 超时，改走 jsDelivr 镜像；旧配置里的
+# raw 地址自动迁移，查更新/下载时 jsDelivr 与 raw 双路回退。
 # 没有固定网址就无法自动更新（临时下载链接会过期），manifest_url 留空时本功能关闭、不报错。
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "update-source.json")
@@ -185,6 +187,24 @@ def _ver_tuple(v):
         parts.append(int(m.group()) if m else 0)
     return tuple(parts) or (0,)
 
+def _mirror_url(url):
+    """raw.githubusercontent <-> jsDelivr 镜像互转；转不了返回 ''。"""
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url or "")
+    if m:
+        return "https://cdn.jsdelivr.net/gh/%s/%s@%s/%s" % m.groups()
+    m = re.match(r"https://cdn\.jsdelivr\.net/gh/([^/]+)/([^@/]+)@([^/]+)/(.+)$", url or "")
+    if m:
+        return "https://raw.githubusercontent.com/%s/%s/%s/%s" % m.groups()
+    return ""
+
+def _url_candidates(url):
+    """下载候选地址：jsDelivr 优先（raw 在国内超时），原地址兜底，去重。"""
+    out = []
+    for u in (_mirror_url(url) if "raw.githubusercontent.com" in (url or "") else "", url, _mirror_url(url)):
+        if u and u not in out:
+            out.append(u)
+    return out
+
 def load_update_config():
     cfg = {}
     try:
@@ -193,7 +213,11 @@ def load_update_config():
     except Exception:
         cfg = {}
     url = os.environ.get("DFY_UPDATE_MANIFEST_URL") or cfg.get("manifest_url") or ""
-    return {"manifest_url": str(url).strip(),
+    url = str(url).strip()
+    # 旧配置是 raw 地址时自动迁移到 jsDelivr（原地址仍作回退候选）
+    if "raw.githubusercontent.com" in url and _mirror_url(url):
+        url = _mirror_url(url)
+    return {"manifest_url": url,
             "extension_dir": str(cfg.get("extension_dir") or "").strip()}
 
 def find_extension_dir(cfg=None):
@@ -242,16 +266,22 @@ def check_update(force=False):
     out = {"configured": bool(cfg["manifest_url"]), "current": cur, "latest": None,
            "update_available": False, "notes": "", "error": ""}
     if cfg["manifest_url"]:
-        try:
-            man = json.loads(_fetch_bytes(cfg["manifest_url"], timeout=15).decode("utf-8"))
-            latest = str(man.get("version") or "")
-            if not latest or not (man.get("files") or man.get("zip_url")):
-                raise UpdateError("version.json 缺 version 或 files/zip_url")
-            out.update(latest=latest, notes=str(man.get("notes") or ""),
-                       update_available=_ver_tuple(latest) > _ver_tuple(cur),
-                       _manifest=man)
-        except Exception as e:
-            out["error"] = str(e)[:200]
+        last_err = None
+        for cand in _url_candidates(cfg["manifest_url"]):
+            try:
+                man = json.loads(_fetch_bytes(cand, timeout=15).decode("utf-8"))
+                latest = str(man.get("version") or "")
+                if not latest or not (man.get("files") or man.get("zip_url")):
+                    raise UpdateError("version.json 缺 version 或 files/zip_url")
+                out.update(latest=latest, notes=str(man.get("notes") or ""),
+                           update_available=_ver_tuple(latest) > _ver_tuple(cur),
+                           _manifest=man, _manifest_url=cand)
+                last_err = None
+                break
+            except Exception as e:
+                last_err = e
+        if last_err is not None:
+            out["error"] = str(last_err)[:200]
     _update_cache.update(at=now, data=out)
     return out
 
@@ -269,7 +299,7 @@ def _safe_members(zf):
 
 def _stage_update(man, manifest_url, td):
     """把新版文件下载/解包到临时目录 td，全部校验通过才返回 (names, new_ver)。
-    files 逐文件模式优先（GitHub raw 托管）；无 files 时走旧 zip_url 整包模式。"""
+    files 逐文件模式优先（jsDelivr 镜像托管）；无 files 时走旧 zip_url 整包模式。"""
     files = man.get("files")
     if files:
         if not isinstance(files, list) or not files:
@@ -284,7 +314,15 @@ def _stage_update(man, manifest_url, td):
             url = urllib.parse.urljoin(manifest_url, str(item.get("url") or ""))
             if not item.get("url"):
                 raise UpdateError("version.json 的 files 缺 url：" + n)
-            data = _fetch_bytes(url, timeout=60, max_bytes=10 * 1024 * 1024)
+            data, last_err = None, None
+            for cand in _url_candidates(url):
+                try:
+                    data = _fetch_bytes(cand, timeout=60, max_bytes=10 * 1024 * 1024)
+                    break
+                except Exception as e:
+                    last_err = e
+            if data is None:
+                raise UpdateError("下载失败：" + n + "（" + str(last_err)[:120] + "）")
             want = str(item.get("sha256") or "").strip().lower()
             if not want or hashlib.sha256(data).hexdigest() != want:
                 raise UpdateError("文件校验失败（sha256 对不上），未覆盖任何文件：" + n)
@@ -295,7 +333,15 @@ def _stage_update(man, manifest_url, td):
             names.append(n)
     else:
         zip_url = urllib.parse.urljoin(manifest_url, str(man["zip_url"]))
-        data = _fetch_bytes(zip_url, timeout=120)
+        data, last_err = None, None
+        for cand in _url_candidates(zip_url):
+            try:
+                data = _fetch_bytes(cand, timeout=120)
+                break
+            except Exception as e:
+                last_err = e
+        if data is None:
+            raise UpdateError("下载更新包失败：" + str(last_err)[:160])
         want_sha = str(man.get("sha256") or "").strip().lower()
         if want_sha and hashlib.sha256(data).hexdigest() != want_sha:
             raise UpdateError("更新包校验失败（sha256 对不上），未覆盖任何文件")
@@ -329,7 +375,7 @@ def apply_update():
             raise UpdateError("找不到 extension 文件夹（可在 update-source.json 里填 extension_dir）")
         parent = os.path.dirname(ext_dir)
         with tempfile.TemporaryDirectory() as td:
-            names, new_ver = _stage_update(man, cfg["manifest_url"], td)
+            names, new_ver = _stage_update(man, info.get("_manifest_url") or cfg["manifest_url"], td)
             if _ver_tuple(new_ver) <= _ver_tuple(info["current"]):
                 raise UpdateError(f"更新包版本 {new_ver} 不比当前 {info['current']} 新，未覆盖")
             # 先备份旧版，出问题能手动拷回来
