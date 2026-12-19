@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      4.6.1
+// @version      4.6.2
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,8 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v4.6.1（大肥鱼）
+// WhatsApp 翻译助手 v4.6.2（大肥鱼）
+// v4.6.2：玻璃精修——苹果镜面边/自适应 tint/分层阴影+华为环境光晕跟随，面板实色可读；
 // v4.6.1：查更新多路新鲜镜像+唯一清单名，CDN 缓存停旧版也能查到新版（UI 同 v4.6.0 去彩虹纹——单通道折射（删 RGB 色散/红蓝边缘光/彩色光晕/噪点），高级通透清玻璃；
 // 「检查更新」与「更新」合并为一个按钮（检查更新→更新 vX→更新中 x%→更新完成）。
 // v4.5.3：语音提速（默认 base 模型+按所选语种直转不自动识别+内存解码，目标总耗时3-5秒）+助手静默启动无窗口。
@@ -51,7 +52,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '4.6.1';
+  const DFY_VERSION = '4.6.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -888,6 +889,69 @@
   html.dfy-refract #dfy-phrases,html.dfy-refract #dfy-pi{
     -webkit-backdrop-filter:blur(18px) saturate(100%) !important;
     backdrop-filter:blur(18px) saturate(100%) !important;
+  }
+
+  /* ===== v4.6.2 玻璃精修：Apple specular edge + adaptive tint + layered shadow；
+         Huawei immersive light：环境光晕从内容溢出、柔光跟随指针。面板实色不变。 ===== */
+  #dfy-toolbar{
+    background:
+      radial-gradient(240px 110px at var(--dfy-lx,18%) var(--dfy-ly,-30%),
+        rgba(255,255,255,calc(.10 + var(--dfy-glass-t,.55)*.10)), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.02) 42%, rgba(0,0,0,.10)),
+      rgba(29,29,33,var(--dfy-alpha,.55)) !important;
+    border:1px solid rgba(255,255,255,.28) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.55),
+      inset 0 -1px 0 rgba(255,255,255,.16),
+      inset 1px 0 0 rgba(255,255,255,.14),
+      inset -1px 0 0 rgba(255,255,255,.14),
+      inset 0 -14px 22px rgba(0,0,0,.18),
+      inset 0 12px 20px rgba(255,255,255,.05),
+      0 18px 42px rgba(0,0,0,.30),
+      0 4px 14px rgba(0,0,0,.20),
+      0 1px 3px rgba(0,0,0,.24) !important;
+  }
+  #dfy-toolbar::before{
+    inset:-22px -14px !important; filter:blur(30px) !important; opacity:.55 !important;
+    background:
+      radial-gradient(46% 130% at var(--dfy-lx,22%) 50%, rgba(255,244,224,.34), rgba(255,244,224,0) 72%),
+      radial-gradient(52% 130% at calc(100% - var(--dfy-lx,22%)) 50%, rgba(224,236,255,.26), rgba(224,236,255,0) 72%) !important;
+  }
+  #dfy-toolbar::after{
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0) 34%),
+      radial-gradient(180px 60px at var(--dfy-lx,18%) 0%, rgba(255,255,255,.22), rgba(255,255,255,0) 70%) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    background:
+      radial-gradient(240px 110px at var(--dfy-lx,18%) var(--dfy-ly,-30%),
+        rgba(255,255,255,calc(.34 + var(--dfy-glass-t,.55)*.26)), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.08) 42%, rgba(0,0,0,.05)),
+      rgba(249,249,251,var(--dfy-alpha-l,.58)) !important;
+    border:1px solid rgba(255,255,255,.72) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 -1px 0 rgba(0,0,0,.10),
+      inset 1px 0 0 rgba(255,255,255,.55),
+      inset -1px 0 0 rgba(255,255,255,.55),
+      inset 0 -14px 22px rgba(0,0,0,.07),
+      0 18px 42px rgba(31,38,52,.18),
+      0 4px 14px rgba(31,38,52,.12),
+      0 1px 3px rgba(31,38,52,.14) !important;
+  }
+  #dfy-phrases,#dfy-pi{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.30),
+      inset 0 -1px 0 rgba(255,255,255,.08),
+      0 24px 60px rgba(0,0,0,.52),
+      0 6px 20px rgba(0,0,0,.34) !important;
+  }
+  #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"]{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 -1px 0 rgba(0,0,0,.06),
+      0 24px 60px rgba(31,38,52,.24),
+      0 6px 20px rgba(31,38,52,.14) !important;
   }
 
 `;

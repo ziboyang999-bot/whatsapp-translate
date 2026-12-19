@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "4.6.1"
+VERSION = "4.6.2"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -355,7 +355,7 @@ def _mirror_url(url):
 
 _JSDELIVR_HOSTS = ("cdn.jsdelivr.net", "gcore.jsdelivr.net",
                    "testingcf.jsdelivr.net", "fastly.jsdelivr.net")
-# v4.6.1：jsDelivr @main 分支->commit 映射各节点可停旧版数小时（purge 还限流），
+# v4.6.2：jsDelivr @main 分支->commit 映射各节点可停旧版数小时（purge 还限流），
 # 只靠它查不到新版。加新鲜分支镜像（实测发版后立刻是最新）+ 唯一清单名探测。
 _FRESH_MIRRORS = (
     "https://raw.githack.com/{o}/{r}/{ref}/{path}",
