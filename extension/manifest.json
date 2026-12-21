@@ -1,4 +1,21 @@
 {
+  "manifest_version": 3,
+  "name": "WhatsApp 翻译助手（大肥鱼）",
+  "version": "5.2.1",
+  "description": "外文实时译中文（含自己发的）；输入中文一键译所选语种（俄/英/乌兹别克/哈萨克/土耳其/阿拉伯等）；常用话术库；自动PI生成；客户卡与跟进提醒（只存本机）；语音助手后台运行自动转写翻译；有新版一键自动更新且不用刷新WhatsApp",
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://translate.googleapis.com/*",
+    "https://api.mymemory.translated.net/*",
+    "http://127.0.0.1:8765/*",
+    "https://web.whatsapp.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "js": [
@@ -19,22 +36,5 @@
       ],
       "run_at": "document_idle"
     }
-  ],
-  "description": "外文实时译中文（含自己发的）；输入中文一键译所选语种（俄/英/乌兹别克/哈萨克/土耳其/阿拉伯等）；常用话术库；自动PI生成；客户卡与跟进提醒（只存本机）；语音助手后台运行自动转写翻译；有新版一键自动更新且不用刷新WhatsApp",
-  "host_permissions": [
-    "https://translate.googleapis.com/*",
-    "https://api.mymemory.translated.net/*",
-    "http://127.0.0.1:8765/*",
-    "https://web.whatsapp.com/*"
-  ],
-  "manifest_version": 3,
-  "name": "WhatsApp 翻译助手（大肥鱼）",
-  "version": "5.2.0",
-  "background": {
-    "service_worker": "background.js"
-  },
-  "permissions": [
-    "storage",
-    "scripting"
   ]
 }

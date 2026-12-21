@@ -7,14 +7,14 @@
 命令行: voice-helper.py --status / --stop / --check-update / --update
 """
 import json, subprocess, tempfile, os, wave, time, hashlib, sys, re, io, shutil, zipfile
-import urllib.request, urllib.parse
+import urllib.request, urllib.parse, urllib.error, ssl, socket
 from datetime import datetime
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "5.1.1"
+VERSION = "5.2.1"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -42,13 +42,19 @@ def _no_window_kwargs(detached=False):
 
 def _ensure_deps():
     """首次运行静默装转写组件（无窗口），装好前 health 显示模型加载中。"""
+    pkgs = []
+    try:
+        import certifi  # noqa: F401  更新抓取的 CA 包（Mac python.org 版常缺系统证书链）
+    except Exception:
+        pkgs.append("certifi")
     try:
         import av, faster_whisper  # noqa: F401
-        if int(str(av.__version__).split(".")[0]) < 19:
-            return True
-        pkgs = ["av==18.1.1"]
+        if int(str(av.__version__).split(".")[0]) >= 19:
+            pkgs.append("av==18.1.1")
     except Exception:
-        pkgs = ["faster-whisper==1.2.1", "av>=14,<19", "huggingface-hub<1.0"]
+        pkgs += ["faster-whisper==1.2.1", "av>=14,<19", "huggingface-hub<1.0"]
+    if not pkgs:
+        return True
     print("installing transcription components silently: " + " ".join(pkgs), flush=True)
     try:
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
@@ -488,38 +494,165 @@ def current_extension_version(ext_dir=None):
         pass
     return max([c for c in cands if c], key=_ver_tuple)
 
+# ---------- v5.2.1 更新抓取：证书/代理/curl 兜底 ----------
+# Mac 实测问题：Chrome 能上网、扩展能翻译，但 helper 用 urllib 抓更新清单
+# 全部失败且只报 <urlopen err…>。常见根因：python.org 版 Python 缺 CA 证书链
+# （没跑 Install Certificates.command）、系统代理/PAC 未被 urllib 使用、
+# 本地防火墙/DNS。修复：certifi CA + 系统代理(getproxies，含 macOS 系统设置)
+# + 环境代理；urllib 失败再用系统 curl 兜底（参数数组、超时、大小上限、
+# 证书校验不关、继承代理环境）。绝不关闭证书校验（无 -k/--insecure）。
+_ssl_ctx = None
+def _ssl_context():
+    global _ssl_ctx
+    if _ssl_ctx is None:
+        try:
+            import certifi
+            _ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            _ssl_ctx = ssl.create_default_context()  # 系统证书路径
+    return _ssl_ctx
+
+def _proxy_map():
+    """环境代理优先，其次系统代理（macOS 系统设置/Windows 注册表，urllib 内置读取）。
+    PAC 自动代理脚本 urllib 读不了——那种环境靠 curl 兜底+手动包。"""
+    proxies = {}
+    try:
+        proxies.update(urllib.request.getproxies() or {})
+    except Exception:
+        pass
+    for scheme in ("https", "http"):
+        for key in (scheme + "_proxy", scheme.upper() + "_PROXY"):
+            v = os.environ.get(key)
+            if v:
+                proxies[scheme] = v
+                break
+    return {k: v for k, v in proxies.items() if v and k in ("http", "https")}
+
+def _classify_fetch_error(e):
+    """把抓取异常分类成 (kind, 中文说明)。kind: cert/dns/proxy/timeout/http/connect/other"""
+    if isinstance(e, urllib.error.HTTPError):
+        return "http", f"HTTP {e.code}"
+    reason = getattr(e, "reason", e)
+    text = f"{type(reason).__name__}: {reason}"
+    low = text.lower()
+    if isinstance(reason, ssl.SSLCertVerificationError) or "certificate" in low:
+        return "cert", "证书校验失败"
+    if isinstance(reason, socket.gaierror) or "getaddrinfo" in low or "name or service" in low \
+            or "nodename nor servname" in low:
+        return "dns", "DNS 解析失败"
+    if "proxy" in low:
+        return "proxy", "代理连接失败"
+    if isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in low or "timeout" in low:
+        return "timeout", "连接超时"
+    if isinstance(reason, (ConnectionRefusedError, ConnectionResetError)) \
+            or "connection refused" in low or "connection reset" in low or "eof occurred" in low:
+        return "connect", "连接被拒/中断"
+    return "other", text[:160]
+
+class FetchError(UpdateError):
+    def __init__(self, kind, detail):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+
+def _curl_path():
+    if sys.platform == "darwin" and os.path.isfile("/usr/bin/curl"):
+        return "/usr/bin/curl"
+    return shutil.which("curl.exe") or shutil.which("curl")
+
+_CURL_KIND = {60: ("cert", "证书校验失败"), 6: ("dns", "DNS 解析失败"),
+              5: ("proxy", "代理连接失败"), 97: ("proxy", "代理连接失败"),
+              28: ("timeout", "连接超时"), 7: ("connect", "连接被拒/中断"),
+              22: ("http", "HTTP 错误"), 63: ("other", "下载文件过大，已中止")}
+
+def _fetch_via_curl(url, timeout, max_bytes):
+    """系统 curl 兜底：参数数组（无 shell 拼接）、证书校验开启、超时+大小上限、
+    继承代理环境变量；系统代理（getproxies 读到的）显式传 --proxy。"""
+    curl = _curl_path()
+    if not curl:
+        raise FetchError("other", "本机没有 curl 可兜底")
+    total = max(2, int(timeout * 2.5))
+    args = [curl, "-sS", "-L", "--proto", "=https,http", "--proto-redir", "=https,http",
+            "--connect-timeout", str(max(3, min(8, int(timeout)))),
+            "--max-time", str(total),
+            "--max-filesize", str(max_bytes),
+            "-A", "dfy-voice-helper/" + VERSION,
+            "-H", "Cache-Control: no-cache, no-store, max-age=0",
+            "-H", "Pragma: no-cache"]
+    proxies = _proxy_map()
+    proxy = proxies.get("https") or proxies.get("http")
+    if proxy and re.match(r"^(https?|socks5h?)://", proxy):
+        args += ["--proxy", proxy]
+    marker = b"\n__DFY_HTTP_CODE__:"
+    args += ["-w", marker.decode() + "%{http_code}", "--", url]
+    try:
+        r = subprocess.run(args, capture_output=True, timeout=total + 5,
+                           env=dict(os.environ), **_no_window_kwargs())
+    except subprocess.TimeoutExpired:
+        raise FetchError("timeout", "curl 连接超时")
+    out = r.stdout or b""
+    code = None
+    idx = out.rfind(marker)
+    if idx >= 0:
+        try:
+            code = int(out[idx + len(marker):].strip() or 0)
+        except Exception:
+            code = None
+        out = out[:idx]
+    if r.returncode != 0:
+        kind, label = _CURL_KIND.get(r.returncode, ("other", "curl 抓取失败"))
+        if kind == "http" and code:
+            label = f"HTTP {code}"
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        raise FetchError(kind, f"{label}（curl {r.returncode}: {err[:160]}）")
+    if code and code >= 400:
+        raise FetchError("http", f"HTTP {code}")
+    if len(out) > max_bytes:
+        raise FetchError("other", "下载文件过大，已中止")
+    return out
+
 def _fetch_bytes(url, timeout=30, max_bytes=60 * 1024 * 1024):
     if os.path.isfile(url):  # 本地路径（测试/内网共享）
         with open(url, "rb") as f:
             data = f.read(max_bytes + 1)
-    else:
-        if not re.match(r"^(https?|file)://", url):
-            raise UpdateError("更新地址不是 http(s) 网址：" + url[:80])
-        req = urllib.request.Request(url, headers={
-            "User-Agent": "dfy-voice-helper/" + VERSION,
-            "Cache-Control": "no-cache, no-store, max-age=0",
-            "Pragma": "no-cache"})
+        if len(data) > max_bytes:
+            raise UpdateError("下载文件过大，已中止")
+        return data
+    if not re.match(r"^(https?|file)://", url):
+        raise UpdateError("更新地址不是 http(s) 网址：" + url[:80])
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "dfy-voice-helper/" + VERSION,
+        "Cache-Control": "no-cache, no-store, max-age=0",
+        "Pragma": "no-cache"})
+    try:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler(_proxy_map()),
+            urllib.request.HTTPSHandler(context=_ssl_context()))
         chunks, got = [], 0
         deadline = time.time() + max(timeout * 2.5, 12)  # 总时限：不再无限卡
-        last_rx = time.time()
-        with urllib.request.urlopen(req, timeout=min(timeout, 8)) as r:
+        with opener.open(req, timeout=min(timeout, 8)) as r:
             while True:
                 if time.time() > deadline:
-                    raise UpdateError("下载超时（总时限）")
+                    raise FetchError("timeout", "下载超时（总时限）")
                 chunk = r.read(16384)
                 if not chunk:
                     break
-                last_rx = time.time()
                 got += len(chunk)
                 if got > max_bytes:
                     raise UpdateError("下载文件过大，已中止")
                 chunks.append(chunk)
-                if time.time() - last_rx > 6:
-                    raise UpdateError("下载停滞")
-        data = b"".join(chunks)
-    if len(data) > max_bytes:
-        raise UpdateError("下载文件过大，已中止")
-    return data
+        return b"".join(chunks)
+    except UpdateError:
+        raise
+    except Exception as e:
+        kind, label = _classify_fetch_error(e)
+        # urllib 失败（证书/代理/DNS 等 Mac 常见问题）→ 系统 curl 兜底一次
+        try:
+            return _fetch_via_curl(url, timeout, max_bytes)
+        except FetchError as ce:
+            raise FetchError(ce.kind, f"{label}；curl 兜底也失败：{ce.detail}")
+        except Exception as ce:
+            raise FetchError(kind, f"{label}（{str(e)[:160]}；curl 兜底异常：{str(ce)[:80]}）")
 
 def check_update(force=False):
     """多路并行查清单（新鲜镜像+唯一清单名探测+jsDelivr 节点），取最高版本。
@@ -550,11 +683,11 @@ def check_update(force=False):
             if not latest or not (man.get("files") or man.get("zip_url")):
                 raise UpdateError("清单缺 version 或 files/zip_url")
             return cand, man, latest
-        ex = ThreadPoolExecutor(max_workers=min(24, len(cands)))
+        ex = ThreadPoolExecutor(max_workers=min(8, len(cands)))  # v5.2.1 降并发：24路并行在 Mac 上易触发防火墙/连接限制
         try:
             futs = {ex.submit(_one, c): c for c in cands}
             pending = set(futs)
-            deadline = time.time() + 8  # 最多等8秒，慢线路不无限拖
+            deadline = time.time() + 15  # 最多等15秒（含 curl 兜底），慢线路不无限拖
             grace_until = None
             while pending and time.time() < deadline:
                 timeout = deadline - time.time()
@@ -572,14 +705,15 @@ def check_update(force=False):
                         if _ver_tuple(r[2]) > _ver_tuple(cur) and grace_until is None:
                             grace_until = time.time() + 0.8
                     except Exception as e:
-                        errors.append(f"{urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:80]}")
+                        kind = getattr(e, "kind", None) or _classify_fetch_error(e)[0]
+                        errors.append(f"{kind}: {urllib.parse.urlparse(futs[fut]).netloc}: {str(e)[:200]}")
                 if grace_until and time.time() >= grace_until:
                     break
             if not results and pending:
-                errors.append("更新线路响应超时（8秒内无结果）")
+                errors.append("timeout: 更新线路响应超时（15秒内无结果）")
         except Exception:
             if not results:
-                errors.append("更新线路响应超时（8秒内无结果）")
+                errors.append("timeout: 更新线路响应超时（15秒内无结果）")
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
         out["ok_sources"] = len(results)
@@ -594,7 +728,21 @@ def check_update(force=False):
             if errors:
                 out["error"] = ""  # 有一路通就够，失败线路不吓用户
         elif errors:
-            out["error"] = "所有更新线路都失败（" + "；".join(errors[:3]) + "）"
+            for line in errors:  # 完整分类错误进 helper.log，toast 只给一句人话
+                print("update check line failed: " + line, flush=True)
+            kinds = [e.split(":", 1)[0] for e in errors]
+            dominant = max(set(kinds), key=kinds.count)
+            out["error_kind"] = dominant
+            _guide = {
+                "cert": "证书校验失败（这台电脑 Python 证书链/代理拦截常见）。请手动覆盖新版包一次，覆盖后新版会自动修证书",
+                "dns": "DNS 解析失败，请检查网络/DNS 后重试，或手动覆盖新版包",
+                "proxy": "代理连接失败，请检查系统代理设置后重试，或手动覆盖新版包",
+                "timeout": "连接超时，请检查网络/防火墙后重试，或手动覆盖新版包",
+                "http": "更新源返回 HTTP 错误，请稍后重试",
+                "connect": "连接被拒/中断，请检查防火墙/代理后重试，或手动覆盖新版包",
+            }
+            out["error"] = "所有更新线路都失败：" + _guide.get(
+                dominant, "请检查网络后重试，或手动覆盖新版包")
     _update_cache.update(at=now, data=out)
     return out
 
@@ -666,7 +814,7 @@ def _download_one(n, url, want):
             continue
         if rnd:
             time.sleep(0.6 * rnd)
-        ex = ThreadPoolExecutor(max_workers=len(batch))
+        ex = ThreadPoolExecutor(max_workers=min(4, len(batch)))  # v5.2.1 降并发防 Mac 连接限制
         try:
             futs = [ex.submit(_fetch_bytes, c, timeout, 10 * 1024 * 1024)
                     for c in batch]

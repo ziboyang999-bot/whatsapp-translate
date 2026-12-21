@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.2.0
+// @version      5.2.1
 // @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -10,7 +10,10 @@
 
 
 
-// WhatsApp 翻译助手 v5.2.0（大肥鱼）
+// WhatsApp 翻译助手 v5.2.1（大肥鱼）
+// v5.2.1：修 Mac 查更新全线路失败——helper 用 certifi 证书+系统/环境代理，
+// urllib 失败再用系统 curl 兜底（不关证书校验），错误按证书/DNS/代理/超时分类提示；
+// 降更新并发，Mac 提示改 .command。旧 Mac 需手动覆盖一次。
 // v5.2.0：新增客户卡+跟进提醒——工具栏「客户」入口带到期徽标；按消息 data-id 的
 // JID/手机号识别客户（同名不串卡，群聊单独标识，识别不到号码按名字并提示核对）；
 // 记国家/城市/首选语言/类型/数量/尺寸/型号/预算/阶段/下一步/备注/最近联系/
@@ -118,7 +121,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.2.0';
+  const DFY_VERSION = '5.2.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -2941,7 +2944,7 @@
   }
   const HELPER_ROUTES = {
     health: ['/health', 'GET', 2500],
-    'update-check': ['/update/check', 'GET', 20000],
+    'update-check': ['/update/check', 'GET', 35000],
     'update-apply': ['/update/apply', 'POST', 180000],
     'update-status': ['/update/status', 'GET', 5000],
     transcribe: ['/transcribe', 'POST', 180000],
@@ -2957,7 +2960,7 @@
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
       if (language) msg.language = language;
       let resp;
-      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 18000
+      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 33000
         : kind === 'update-status' ? 6000 : 190000;
       try {
         resp = await Promise.race([
@@ -3011,7 +3014,11 @@
     })();
     return helperCheckPromise;
   }
-  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/启动语音助手.vbs 启动一次就行（完全静默后台，不弹窗口，以后开机自动启动）';
+  const DFY_IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  const DFY_START_SCRIPT = DFY_IS_MAC ? '启动语音助手.command' : '启动语音助手.vbs';
+  const DFY_STOP_SCRIPT = DFY_IS_MAC ? '停止语音助手.command' : '停止语音助手.bat';
+  const DFY_UPDATE_SCRIPT = DFY_IS_MAC ? '更新扩展.command' : '更新扩展.bat';
+  const helperHint = () => '语音助手没开' + (helperError ? '（' + helperError + '）' : '') + '：双击 helper/' + DFY_START_SCRIPT + ' 启动一次就行（完全静默后台，不弹窗口，以后开机自动启动）';
   function showDownloadFallback(out, blob) {
     if (!blob) return;
     const a = document.createElement('a');
@@ -5866,10 +5873,10 @@
   function toastCheckResult(bar, r) {
     if (!bar || !r) return;
     const oldHelper = r.helperVer && verNewer(DFY_OWN_VERSION, r.helperVer)
-      ? '；注意语音助手还是旧版 v' + r.helperVer + '，请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
+      ? '；注意语音助手还是旧版 v' + r.helperVer + '，请双击 helper/' + DFY_STOP_SCRIPT + ' 再双击 ' + DFY_START_SCRIPT + ' 重启一次'
       : '';
     if (r.error) {
-      showToast(bar, '查更新失败：' + r.error + '。请双击 helper/启动语音助手.bat 启动/重启助手后再点检查更新', 9000);
+      showToast(bar, '查更新失败：' + r.error, 12000);
     } else if (r.hasNew) {
       showToast(bar, '发现新版 v' + r.latest + '（当前 v' + DFY_OWN_VERSION + '），正在直接更新，不用再点' + oldHelper, 9000);
     } else {
@@ -5904,7 +5911,7 @@
       paintUpdateBtn();
       const hasNew = !!(dfyUpdateInfo && verNewer(dfyUpdateInfo.latest, DFY_OWN_VERSION));
       return { hasNew, latest: dfyUpdateInfo && dfyUpdateInfo.latest,
-        checkedAt: u.checked_at || '', error: u.error ? String(u.error).slice(0, 120) : '',
+        checkedAt: u.checked_at || '', error: u.error ? String(u.error).slice(0, 240) : '',
         helperVer: String(r.version || helperVer || '') };
     } catch (e) {
       return { error: classifyHelperError(e), helperVer };
@@ -5964,7 +5971,7 @@
       btn.disabled = false;
       dfyUpdating = false;
       paintUpdateBtn();
-      showToast(bar, '更新失败：' + msg + '。旧版没动，可以照常使用；也可以双击 helper/更新扩展.bat 再试。', 10000);
+      showToast(bar, '更新失败：' + msg + '。旧版没动，可以照常使用；也可以双击 helper/' + DFY_UPDATE_SCRIPT + ' 再试。', 10000);
     };
     try {
       const applyPromise = helperRequest('update-apply')
@@ -6000,7 +6007,7 @@
         const note = r.helper_restarting
           ? '语音助手正在自动重启到新版，稍等几秒；工具栏会自动原地换成新版，不用刷新 WhatsApp'
           : r.helper_updated
-          ? '语音助手也有更新：请双击 helper/停止语音助手.bat 再双击启动语音助手.bat 重启一次'
+          ? '语音助手也有更新：请双击 helper/' + DFY_STOP_SCRIPT + ' 再双击 ' + DFY_START_SCRIPT + ' 重启一次'
           : '扩展即将自动重载，工具栏原地换成新版，不用刷新 WhatsApp';
         btn.title = note;
         if (r.helper_updated) {
