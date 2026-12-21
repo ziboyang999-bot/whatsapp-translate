@@ -1,4 +1,11 @@
-// WhatsApp 翻译助手 v5.1.1（大肥鱼）
+// WhatsApp 翻译助手 v5.2.0（大肥鱼）
+// v5.2.0：新增客户卡+跟进提醒——工具栏「客户」入口带到期徽标；按消息 data-id 的
+// JID/手机号识别客户（同名不串卡，群聊单独标识，识别不到号码按名字并提示核对）；
+// 记国家/城市/首选语言/类型/数量/尺寸/型号/预算/阶段/下一步/备注/最近联系/
+// 下次跟进/时间线，只存本机不上传、不自动发消息；打开已设语言客户自动切发文语种
+// 并 toast 明示；提醒快捷明天/3天后/下周，全部客户可搜索筛选，导出/导入 JSON 备份。
+// 玻璃厚度质感：工具栏边缘厚度+内折射高光+底部柔和分层阴影，像厚玻璃浮在页面上，
+// 保持真通透、零彩虹、无白边、光随指动小光区；客户/话术/PI 面板实色可读+细腻边缘。
 // v5.1.1：去掉 PI 表单顶部重复的生成语言选择（只留底部生成按钮旁一处，
 // 自动记住不变）；底部精简为两行紧凑布局——生成 PI PDF+生成语言 /
 // 打印/另存+摘要填入+摘要语言+保存草稿，按钮文案缩短、间距收紧。
@@ -99,7 +106,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.1.1';
+  const DFY_VERSION = '5.2.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -108,7 +115,7 @@
   }
   window.__dfyWaTranslateVersion = DFY_VERSION;
   window.__dfyWaTranslateV31 = true;
-  ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
+  ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-customers','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
     .forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
   document.documentElement.classList.remove('dfy-refract');
   const dfyDisposers = []; // teardown 注册表：更新重注入时逐个停掉
@@ -1894,7 +1901,7 @@
   }
 
   /* v4.9.5 苹果字体：SF Pro / PingFang SC 栈 + 精细字重 */
-  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-toast,.dfy-translation{
+  #dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers,#dfy-toast,.dfy-translation{
     font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",
       "PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif !important;
     -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
@@ -1992,6 +1999,216 @@
     background:linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.17)) !important;
     box-shadow:inset 0 10px 14px -10px rgba(255,255,255,.55), inset 0 -10px 14px -10px rgba(0,0,0,.16) !important;
   }
+
+  /* ===== v5.2 厚玻璃质感：边缘厚度+内折射+底部柔影，通透不塑料、无白边无彩虹 ===== */
+  #dfy-toolbar{
+    height:42px !important; max-height:42px !important; padding:5px 7px !important;
+    border-radius:23px !important;
+    border:1px solid rgba(255,255,255,.13) !important;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.05) 34%, rgba(255,255,255,0) 55%, rgba(170,200,235,.10) 88%, rgba(255,255,255,.14)),
+      radial-gradient(130% 220% at 8% -60%, rgba(255,255,255,.22), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 200% at 96% 150%, rgba(165,195,235,.16), rgba(165,195,235,0) 58%),
+      rgba(12,16,20,var(--dfy-alpha,.12)) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.42),
+      inset 0 2px 4px rgba(255,255,255,.16),
+      inset 0 12px 20px -14px rgba(255,255,255,.42),
+      inset 1px 0 3px rgba(255,255,255,.15),
+      inset -1px 0 3px rgba(175,200,235,.14),
+      inset 0 -1px 0 rgba(0,0,0,.30),
+      inset 0 -4px 8px rgba(0,0,0,.20),
+      inset 0 -14px 22px -14px rgba(160,195,235,.26),
+      0 1px 2px rgba(0,0,0,.20),
+      0 6px 16px rgba(0,0,0,.24),
+      0 20px 42px rgba(0,0,0,.32),
+      0 38px 68px -20px rgba(0,0,0,.38) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    border:1px solid rgba(255,255,255,.50) !important;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.52), rgba(255,255,255,.16) 34%, rgba(255,255,255,.02) 56%, rgba(150,180,220,.12) 88%, rgba(255,255,255,.34)),
+      radial-gradient(130% 220% at 8% -60%, rgba(255,255,255,.55), rgba(255,255,255,0) 52%),
+      radial-gradient(90% 200% at 96% 150%, rgba(140,175,220,.18), rgba(140,175,220,0) 58%),
+      rgba(246,248,250,var(--dfy-alpha-l,.15)) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.85),
+      inset 0 2px 4px rgba(255,255,255,.45),
+      inset 0 12px 20px -14px rgba(255,255,255,.75),
+      inset 1px 0 3px rgba(255,255,255,.55),
+      inset -1px 0 3px rgba(120,150,190,.20),
+      inset 0 -1px 0 rgba(35,50,80,.20),
+      inset 0 -4px 8px rgba(35,50,80,.12),
+      inset 0 -14px 22px -14px rgba(130,170,225,.30),
+      0 0 0 1px rgba(30,45,75,.07),
+      0 1px 2px rgba(30,45,75,.12),
+      0 6px 16px rgba(30,45,75,.14),
+      0 20px 42px rgba(30,45,75,.20),
+      0 38px 68px -20px rgba(30,45,75,.26) !important;
+  }
+  #dfy-toolbar .dfy-lang-btn,#dfy-toolbar .dfy-phrase-btn,#dfy-toolbar .dfy-pi-btn,
+  #dfy-toolbar .dfy-cust-btn,#dfy-toolbar .dfy-go{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28), inset 0 -6px 10px -7px rgba(0,0,0,.35),
+      inset 1px 0 2px rgba(255,255,255,.10), 0 2px 7px rgba(0,0,0,.16);
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-btn,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-phrase-btn,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-pi-btn,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-cust-btn,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-go{
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75), inset 0 -6px 10px -7px rgba(35,50,80,.28),
+      inset 1px 0 2px rgba(255,255,255,.45), 0 2px 7px rgba(30,45,75,.13);
+  }
+  /* 客户入口 + 到期徽标 */
+  #dfy-toolbar .dfy-cust-btn{
+    appearance:none; flex:none; position:relative; border:none; background:transparent;
+    color:var(--dfy-text); padding:6px 9px; border-radius:999px; font-size:12px;
+    font-weight:500; cursor:pointer; white-space:nowrap; font-family:inherit;
+    display:inline-flex; align-items:center; gap:5px;
+    transition:background .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-cust-btn:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-cust-btn:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-cust-btn.dfy-open{ background:rgba(127,127,127,.30); color:var(--dfy-text); font-weight:600; }
+  #dfy-toolbar.dfy-collapsed .dfy-cust-btn{ display:none; }
+  #dfy-toolbar .dfy-cust-badge{
+    display:none; min-width:17px; height:17px; padding:0 5px; box-sizing:border-box;
+    border-radius:999px; background:linear-gradient(180deg,#f0564f,#d93a35); color:#fff;
+    font-size:10.5px; font-weight:700; line-height:17px; text-align:center;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45), inset 0 -4px 7px -4px rgba(0,0,0,.45),
+      0 2px 6px rgba(180,30,25,.45); text-shadow:none;
+  }
+  #dfy-toolbar .dfy-cust-badge.dfy-show{ display:inline-block; }
+  /* 面板边缘厚度：实色可读不变，只加细腻内 bevel 与分层柔影 */
+  #dfy-phrases,#dfy-pi,#dfy-customers{
+    border-radius:22px !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.30),
+      inset 0 14px 24px -18px rgba(255,255,255,.30),
+      inset 1px 0 3px rgba(255,255,255,.10),
+      inset -1px 0 3px rgba(175,200,235,.10),
+      inset 0 -1px 0 rgba(0,0,0,.38),
+      inset 0 -16px 28px -18px rgba(0,0,0,.42),
+      0 2px 6px rgba(0,0,0,.24),
+      0 18px 44px rgba(0,0,0,.38),
+      0 42px 80px -24px rgba(0,0,0,.44) !important;
+  }
+  #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"],
+  #dfy-customers[data-dfy-theme="light"]{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 14px 24px -18px rgba(255,255,255,.80),
+      inset 1px 0 3px rgba(255,255,255,.55),
+      inset -1px 0 3px rgba(120,150,190,.16),
+      inset 0 -1px 0 rgba(35,50,80,.16),
+      inset 0 -16px 28px -18px rgba(35,50,80,.20),
+      0 0 0 1px rgba(30,45,75,.07),
+      0 2px 6px rgba(30,45,75,.10),
+      0 18px 44px rgba(30,45,75,.20),
+      0 42px 80px -24px rgba(30,45,75,.28) !important;
+  }
+  /* ---------- v5.2 客户卡面板（实色高对比，风格同话术/PI） ---------- */
+  #dfy-customers{
+    --dfy-p-text:#f5f5f7; --dfy-p-sub:#a8a8ae;
+    --dfy-p-item:rgba(255,255,255,.055); --dfy-p-item-hover:rgba(255,255,255,.10);
+    --dfy-p-input:rgba(255,255,255,.075); --dfy-p-line:rgba(255,255,255,.13);
+    --dfy-p-focus:rgba(255,255,255,.45);
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(255,255,255,.97), rgba(230,235,243,.88));
+    --dfy-p-inv-text:#17181c;
+    position:fixed; z-index:9998; display:none; flex-direction:column; box-sizing:border-box;
+    width:min(94vw,560px); max-height:min(80vh,740px);
+    background:#1b1b1e; color:var(--dfy-p-text);
+    border:1px solid var(--dfy-p-line); font-size:13px;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+    animation:dfyGlassIn .25s ease-out; overflow:hidden;
+  }
+  #dfy-customers[data-dfy-theme="light"]{
+    --dfy-p-text:#1d1d1f; --dfy-p-sub:#626268;
+    --dfy-p-item:rgba(0,0,0,.038); --dfy-p-item-hover:rgba(0,0,0,.07);
+    --dfy-p-input:rgba(0,0,0,.05); --dfy-p-line:rgba(0,0,0,.10);
+    --dfy-p-focus:rgba(0,0,0,.40);
+    --dfy-p-inv-bg:linear-gradient(180deg, rgba(58,60,66,.96), rgba(24,24,28,.94));
+    --dfy-p-inv-text:#f5f5f7;
+    background:#fafafc;
+  }
+  #dfy-customers.dfy-show{ display:flex; }
+  #dfy-customers .dfy-c-head{ display:flex; align-items:center; gap:7px; padding:13px 14px 8px; flex:none; }
+  #dfy-customers .dfy-c-title{ font-weight:600; font-size:14px; flex:1; }
+  #dfy-customers .dfy-c-head button,#dfy-customers .dfy-c-tab,
+  #dfy-customers .dfy-c-chip,#dfy-customers .dfy-c-mini{
+    appearance:none; border:1px solid var(--dfy-p-line); background:transparent;
+    color:var(--dfy-p-sub); padding:6px 11px; border-radius:999px; font-size:12px;
+    font-weight:500; cursor:pointer; font-family:inherit; white-space:nowrap;
+    transition:background .18s ease, color .18s ease;
+  }
+  #dfy-customers .dfy-c-head button:hover,#dfy-customers .dfy-c-tab:hover,
+  #dfy-customers .dfy-c-chip:hover,#dfy-customers .dfy-c-mini:hover{
+    background:var(--dfy-p-item-hover); color:var(--dfy-p-text);
+  }
+  #dfy-customers .dfy-c-close{ width:28px; height:28px; padding:0 !important; font-size:15px !important; }
+  #dfy-customers .dfy-c-tabs{ display:flex; gap:6px; padding:0 14px 9px; flex:none; flex-wrap:wrap; }
+  #dfy-customers .dfy-c-tab.dfy-active,#dfy-customers .dfy-c-chip.dfy-active{
+    background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text); border-color:transparent; font-weight:600;
+  }
+  #dfy-customers .dfy-c-body{ overflow-y:auto; padding:2px 14px 14px; }
+  #dfy-customers .dfy-c-body::-webkit-scrollbar{ width:6px; }
+  #dfy-customers .dfy-c-body::-webkit-scrollbar-thumb{ background:rgba(127,127,127,.40); border-radius:999px; }
+  #dfy-customers .dfy-c-banner{
+    padding:9px 12px; margin:4px 0 10px; border-radius:14px; line-height:1.5;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); font-size:12.5px;
+  }
+  #dfy-customers .dfy-c-banner b{ font-size:13.5px; }
+  #dfy-customers .dfy-c-warn{ color:#e8a13a; }
+  #dfy-customers[data-dfy-theme="light"] .dfy-c-warn{ color:#a86a00; }
+  #dfy-customers .dfy-c-sec{ font-weight:600; font-size:11px; color:var(--dfy-p-sub); margin:13px 0 6px; letter-spacing:.08em; }
+  #dfy-customers .dfy-c-grid{ display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  #dfy-customers label{ display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--dfy-p-sub); }
+  #dfy-customers label.dfy-c-wide{ grid-column:1 / -1; }
+  #dfy-customers input,#dfy-customers textarea,#dfy-customers select{
+    box-sizing:border-box; width:100%; border:1px solid var(--dfy-p-line);
+    background:var(--dfy-p-input); color:var(--dfy-p-text); border-radius:10px;
+    padding:7px 10px; font-size:12.5px; outline:none; font-family:inherit; resize:vertical;
+    transition:border-color .18s ease; color-scheme:dark;
+  }
+  #dfy-customers[data-dfy-theme="light"] input,#dfy-customers[data-dfy-theme="light"] textarea,
+  #dfy-customers[data-dfy-theme="light"] select{ color-scheme:light; }
+  #dfy-customers input:focus,#dfy-customers textarea:focus,#dfy-customers select:focus{ border-color:var(--dfy-p-focus); }
+  #dfy-customers input::placeholder,#dfy-customers textarea::placeholder{ color:var(--dfy-p-sub); }
+  #dfy-customers .dfy-c-row{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0 2px; }
+  #dfy-customers .dfy-c-actions{ display:flex; gap:7px; flex-wrap:wrap; margin-top:13px; }
+  #dfy-customers .dfy-c-primary{
+    appearance:none; border:none; background:var(--dfy-p-inv-bg); color:var(--dfy-p-inv-text);
+    padding:8px 18px; border-radius:999px; font-size:12.5px; font-weight:600;
+    cursor:pointer; font-family:inherit;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5), 0 3px 10px rgba(0,0,0,.25);
+  }
+  #dfy-customers .dfy-c-primary:hover{ opacity:.9; }
+  #dfy-customers .dfy-c-del{ color:#e0564f !important; }
+  #dfy-customers .dfy-c-search{
+    width:100%; border-radius:999px !important; padding:8px 14px !important; margin:2px 0 8px;
+  }
+  #dfy-customers .dfy-c-item{
+    display:flex; gap:9px; align-items:flex-start; padding:10px 12px; margin:6px 0;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); border-radius:15px;
+  }
+  #dfy-customers .dfy-c-item.dfy-overdue{ border-color:rgba(224,86,79,.55); }
+  #dfy-customers .dfy-c-item.dfy-today{ border-color:rgba(232,161,58,.60); }
+  #dfy-customers .dfy-c-main{ flex:1; min-width:0; cursor:pointer; }
+  #dfy-customers .dfy-c-name{ font-weight:600; font-size:13.5px; margin-bottom:2px; word-break:break-all; }
+  #dfy-customers .dfy-c-meta{ color:var(--dfy-p-sub); font-size:12px; line-height:1.5; word-break:break-word; }
+  #dfy-customers .dfy-c-due-over{ color:#e0564f; font-weight:600; }
+  #dfy-customers .dfy-c-due-today{ color:#e8a13a; font-weight:600; }
+  #dfy-customers[data-dfy-theme="light"] .dfy-c-due-today{ color:#a86a00; }
+  #dfy-customers .dfy-c-acts{ display:flex; flex-direction:column; gap:4px; flex:none; }
+  #dfy-customers .dfy-c-acts .dfy-c-mini{ padding:3px 10px; font-size:11px; }
+  #dfy-customers .dfy-c-empty{ padding:20px; text-align:center; color:var(--dfy-p-sub); font-size:12.5px; line-height:1.6; }
+  #dfy-customers .dfy-c-tl{ margin:6px 0 0; padding:0; list-style:none; }
+  #dfy-customers .dfy-c-tl li{
+    padding:7px 11px; margin:5px 0; border-radius:11px; font-size:12px; line-height:1.5;
+    background:var(--dfy-p-item); border:1px solid var(--dfy-p-line); word-break:break-word;
+  }
+  #dfy-customers .dfy-c-tl .dfy-c-tl-at{ color:var(--dfy-p-sub); font-size:11px; margin-right:7px; }
+  #dfy-customers .dfy-c-hint{ color:var(--dfy-p-sub); font-size:11px; line-height:1.55; margin-top:9px; }
 
 `;
   function ensureStyle() {
@@ -2214,7 +2431,7 @@
     // 以及别家扩展注入的以“译：/译文：”开头的节点。原文里混进译文是
     // “越译越大/措辞一直变”的根源，必须在抽取层断掉。
     const clone = row.cloneNode(true);
-    clone.querySelectorAll('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi').forEach((n) => n.remove());
+    clone.querySelectorAll('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers').forEach((n) => n.remove());
     clone.querySelectorAll('div,span,p').forEach((n) => {
       const t = (n.textContent || '').trim();
       if (/^(译|译文)\s*[:：]/.test(t) && n.children.length === 0) n.remove();
@@ -3038,7 +3255,7 @@
   }
   function positionToolbar(bar) {
     const footer = getFooter();
-    if (!footer) { bar.style.display = 'none'; togglePhrasePanel(bar, false); togglePiPanel(bar, false); return; }
+    if (!footer) { bar.style.display = 'none'; togglePhrasePanel(bar, false); togglePiPanel(bar, false); toggleCustomerPanel(bar, false); return; }
     const r = footer.getBoundingClientRect();
     if (!r.width || r.bottom < 0 || r.top > window.innerHeight) { bar.style.display = 'none'; return; }
     const maxW = Math.max(280, Math.min(r.width - 16, window.innerWidth - 16, 860));
@@ -3056,6 +3273,7 @@
     refreshGlass();
     positionPhrasePanel();
     positionPiPanel();
+    positionCustomerPanel();
   }
 
   // ---------- 4) 常用话术库 v3.3 ----------
@@ -3278,6 +3496,7 @@
     const btn = bar.querySelector('.dfy-phrase-btn');
     if (btn) btn.classList.toggle('dfy-open', show);
     if (show) {
+      toggleCustomerPanel(bar, false);
       const piPanel = document.getElementById('dfy-pi');
       if (piPanel) piPanel.classList.remove('dfy-show');
       const piBtn = bar.querySelector('.dfy-pi-btn');
@@ -4763,6 +4982,7 @@
     if (btn) btn.classList.toggle('dfy-open', show);
     if (show) {
       togglePhrasePanel(bar, false);
+      toggleCustomerPanel(bar, false);
       await ensurePiData();
       if (!panel.dataset.dfyFilled) {
         panel.dataset.dfyFilled = '1';
@@ -4775,6 +4995,777 @@
       positionPiPanel();
     }
   }
+
+  // ---------- 6) 客户卡 + 跟进提醒 v5.2 ----------
+  // 每个聊天一张卡：国家/语言/类型/数量/尺寸/型号/预算/阶段/下一步/备注/
+  // 最近联系/下次跟进/时间线，只存 chrome.storage.local，不上传、不自动发消息。
+  // 客户唯一键优先用消息 data-id 里的 JID（手机号@c.us / 群@g.us），同名不串卡；
+  // 拿不到 JID 时退到标题键并在面板明确提示核对。提醒只在 WhatsApp 网页打开时
+  // 用工具栏徽标 + 一次性 toast，不加新权限、不轮询客户消息；网页关着不提醒。
+  const DFY_CUST_STAGES = ['新询盘', '已发目录', '已报价', '谈判中', '待付款', '生产中', '已发货', '已成交', '暂缓'];
+  const DFY_CUST_TYPES = ['未确认', '批发', '零售'];
+  const DFY_DIAL_CODES = [
+    ['998', '乌兹别克斯坦'], ['996', '吉尔吉斯斯坦'], ['992', '塔吉克斯坦'],
+    ['993', '土库曼斯坦'], ['994', '阿塞拜疆'], ['995', '格鲁吉亚'],
+    ['374', '亚美尼亚'], ['380', '乌克兰'], ['375', '白俄罗斯'],
+    ['971', '阿联酋'], ['966', '沙特阿拉伯'], ['974', '卡塔尔'], ['965', '科威特'],
+    ['968', '阿曼'], ['964', '伊拉克'], ['972', '以色列'], ['234', '尼日利亚'],
+    ['233', '加纳'], ['254', '肯尼亚'], ['255', '坦桑尼亚'], ['256', '乌干达'],
+    ['212', '摩洛哥'], ['213', '阿尔及利亚'], ['216', '突尼斯'], ['20', '埃及'],
+    ['27', '南非'], ['86', '中国'], ['90', '土耳其'], ['98', '伊朗'], ['92', '巴基斯坦'],
+    ['91', '印度'], ['63', '菲律宾'], ['84', '越南'], ['66', '泰国'], ['60', '马来西亚'],
+    ['62', '印度尼西亚'], ['44', '英国'], ['49', '德国'], ['33', '法国'], ['34', '西班牙'],
+    ['39', '意大利'], ['48', '波兰'], ['7', '俄罗斯/哈萨克斯坦'], ['1', '美国/加拿大'],
+  ];
+  let dfyCustomers = null;      // {key: card}，null=未加载
+  let dfyCustCurrent = null;    // 当前聊天身份 {key,jid,phone,isGroup,title,subtitle,weak}
+  let dfyCustEditingKey = '';   // 面板正在编辑的卡 key
+  let dfyCustView = 'current';  // current | list | due
+  let dfyCustFilter = 'all';    // all | today | overdue
+  let dfyCustSearch = '';
+  let dfyCustDrafts = {};       // 未保存草稿按 key 暂存，切换聊天不丢
+  let dfyPaintLang = null;      // 工具栏语种标签重绘（ensureToolbar 赋值）
+  let dfyCustScanBusy = false;
+
+  function custParseJid(raw) {
+    const m = String(raw || '').match(/(\d[\d-]{4,29})@(c\.us|s\.whatsapp\.net|g\.us|lid)(?![a-z])/);
+    if (!m) return null;
+    const isGroup = m[2] === 'g.us';
+    return { jid: m[1] + '@' + m[2], phone: isGroup ? '' : m[1].replace(/\D/g, ''), isGroup };
+  }
+  function custCountryOf(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (digits.length < 7) return '';
+    let best = '';
+    for (const [code, name] of DFY_DIAL_CODES) {
+      if (digits.startsWith(code) && code.length > best.length) best = code, custCountryOf._n = name;
+    }
+    return best ? custCountryOf._n : '';
+  }
+  function custIdentityFromDom() {
+    const main = document.querySelector('#main');
+    if (!main) return null;
+    const header = main.querySelector('header');
+    let title = '', subtitle = '';
+    if (header) {
+      const spans = [...header.querySelectorAll('span[title]')]
+        .map((s) => (s.getAttribute('title') || '').trim()).filter(Boolean);
+      title = spans[0] || '';
+      const lines = (header.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!title) title = lines[0] || '';
+      subtitle = lines.find((l) => l !== title) || '';
+    }
+    // 消息 data-id 形如 false_998901234567@c.us_3EB0… / 群 …@g.us_…，取出现最多的 JID
+    const counts = new Map();
+    const idEls = main.querySelectorAll('[data-id]');
+    for (let i = 0; i < idEls.length && i < 160; i++) {
+      const p = custParseJid(idEls[i].getAttribute('data-id'));
+      if (p) counts.set(p.jid, (counts.get(p.jid) || 0) + 1);
+    }
+    let bestJid = '', bestN = 0;
+    counts.forEach((n, jid) => { if (n > bestN) { bestN = n; bestJid = jid; } });
+    if (bestJid) {
+      const p = custParseJid(bestJid);
+      return {
+        key: 'jid:' + p.jid, jid: p.jid, phone: p.phone, isGroup: p.isGroup,
+        title: title || (p.isGroup ? '群聊' : '+' + p.phone), subtitle, weak: false,
+      };
+    }
+    if (!title) return null;
+    // 标题本身是号码时按号码建键（稳定）；否则只能按名字，面板会提示同名核对
+    const titleDigits = title.replace(/[^\d]/g, '');
+    if (/^\+?[\d\s\-()]+$/.test(title) && titleDigits.length >= 7) {
+      return {
+        key: 'phone:' + titleDigits, jid: '', phone: titleDigits, isGroup: false,
+        title, subtitle, weak: false,
+      };
+    }
+    const isGroup = subtitle.includes(',') && subtitle.length > 14;
+    return {
+      key: 'name:' + (isGroup ? 'g:' : '') + title.toLowerCase(),
+      jid: '', phone: '', isGroup, title, subtitle, weak: true,
+    };
+  }
+  async function ensureCustomers() {
+    if (dfyCustomers) return dfyCustomers;
+    const saved = await dfyStore.load('dfyCustomersV1');
+    dfyCustomers = (saved && saved.cards && typeof saved.cards === 'object' && !Array.isArray(saved.cards))
+      ? saved.cards : {};
+    return dfyCustomers;
+  }
+  function saveCustomers() {
+    dfyStore.save('dfyCustomersV1', { version: 1, cards: dfyCustomers || {} });
+    paintCustBadge();
+  }
+  function custBlank(identity) {
+    const country = identity && identity.phone ? custCountryOf(identity.phone) : '';
+    return {
+      key: identity ? identity.key : '', jid: identity ? identity.jid : '',
+      phone: identity ? identity.phone : '', isGroup: !!(identity && identity.isGroup),
+      weak: !!(identity && identity.weak),
+      name: identity ? identity.title : '', country: country ? country + '（区号推断）' : '',
+      city: '', lang: '', type: '未确认', qty: '', size: '', model: '', budget: '',
+      stage: '新询盘', nextStep: '', notes: '', lastContactAt: 0, followAt: 0,
+      timeline: [], createdAt: 0, updatedAt: 0,
+    };
+  }
+  function custSanitize(raw, key) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const s = (v, max) => String(v == null ? '' : v).slice(0, max || 300);
+    const card = {
+      key: s(key || raw.key, 200), jid: s(raw.jid, 80),
+      phone: s(raw.phone, 30).replace(/[^\d]/g, ''), isGroup: !!raw.isGroup, weak: !!raw.weak,
+      name: s(raw.name, 120), country: s(raw.country, 80), city: s(raw.city, 80),
+      lang: DFY_OUT_LANGS.some(([c]) => c === raw.lang) ? raw.lang : '',
+      type: DFY_CUST_TYPES.includes(raw.type) ? raw.type : '未确认',
+      qty: s(raw.qty, 60), size: s(raw.size, 80), model: s(raw.model, 120),
+      budget: s(raw.budget, 120),
+      stage: DFY_CUST_STAGES.includes(raw.stage) ? raw.stage : '新询盘',
+      nextStep: s(raw.nextStep, 300), notes: s(raw.notes, 2000),
+      lastContactAt: +raw.lastContactAt || 0, followAt: +raw.followAt || 0,
+      timeline: Array.isArray(raw.timeline)
+        ? raw.timeline.filter((t) => t && t.text)
+          .map((t) => ({ at: +t.at || 0, text: s(t.text, 500) })).slice(0, 100)
+        : [],
+      createdAt: +raw.createdAt || 0, updatedAt: +raw.updatedAt || 0,
+    };
+    return card.key && card.name ? card : null;
+  }
+  function custDueState(card, now) {
+    const t = +(card && card.followAt) || 0;
+    if (!t) return '';
+    const n = now || Date.now();
+    if (t < n) return 'overdue';
+    const end = new Date(n); end.setHours(23, 59, 59, 999);
+    return t <= end.getTime() ? 'today' : '';
+  }
+  function custDueCards(now) {
+    if (!dfyCustomers) return [];
+    return Object.values(dfyCustomers)
+      .filter((c) => custDueState(c, now))
+      .sort((a, b) => (+a.followAt || 0) - (+b.followAt || 0));
+  }
+  function custFmtTime(ts) {
+    const t = +ts || 0;
+    if (!t) return '';
+    const d = new Date(t), now = new Date();
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const sameDay = (a, b) => a.getFullYear() === b.getFullYear()
+      && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    const tomorrow = new Date(now); tomorrow.setDate(tomorrow.getDate() + 1);
+    if (sameDay(d, now)) return '今天 ' + hm;
+    if (sameDay(d, tomorrow)) return '明天 ' + hm;
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm;
+  }
+  function custToLocalInput(ts) {
+    const t = +ts || 0;
+    if (!t) return '';
+    const d = new Date(t), p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+      + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function custFromLocalInput(v) {
+    const t = Date.parse(v || '');
+    return isFinite(t) ? t : 0;
+  }
+  function custQuickDate(days) {
+    const d = new Date();
+    d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0);
+    return d.getTime();
+  }
+  function custPostponeAt(card, days) {
+    const base = Math.max(Date.now(), +(card && card.followAt) || 0);
+    const d = new Date(base);
+    d.setDate(d.getDate() + days); d.setHours(9, 0, 0, 0);
+    return d.getTime() > Date.now() ? d.getTime() : custQuickDate(days);
+  }
+  function custTimeline(card, text) {
+    if (!Array.isArray(card.timeline)) card.timeline = [];
+    card.timeline.unshift({ at: Date.now(), text: String(text).slice(0, 500) });
+    card.timeline = card.timeline.slice(0, 100);
+  }
+  function paintCustBadge() {
+    const badge = document.querySelector('#dfy-toolbar .dfy-cust-badge');
+    if (!badge) return;
+    const n = custDueCards().length;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.classList.toggle('dfy-show', n > 0);
+    const btn = document.querySelector('#dfy-toolbar .dfy-cust-btn');
+    if (btn) btn.title = n > 0
+      ? '客户卡与跟进提醒：有 ' + n + ' 个客户今天到期/已逾期，点开查看'
+      : '客户卡与跟进提醒：记国家/数量/阶段/下次跟进';
+  }
+  function custMaybeDueToast() {
+    const bar = document.getElementById('dfy-toolbar');
+    if (!bar || bar.style.display === 'none') return;
+    const due = custDueCards();
+    if (!due.length) return;
+    const sig = due.map((c) => c.key + '@' + c.followAt).join('|');
+    try {
+      if (sessionStorage.getItem('dfyCustDueSig') === sig) return;
+      sessionStorage.setItem('dfyCustDueSig', sig);
+    } catch (e) { /* ignore */ }
+    showToast(bar, '有 ' + due.length + ' 个客户今天要跟进，点工具栏「客户」查看', 6000);
+  }
+  function setOutLang(code) {
+    if (!DFY_OUT_LANGS.some(([c]) => c === code) || outLang === code) return false;
+    outLang = code;
+    try { localStorage.setItem('dfyOutLang', code); } catch (e) { /* ignore */ }
+    if (dfyPaintLang) dfyPaintLang();
+    return true;
+  }
+  // 扫描时顺带识别当前聊天：切换客户时按客户卡语言自动切发文语种并 toast 明示，
+  // 工具栏标签同步变化，不会无感发错语种；徽标/到期提示也在此刷新（页面内检查，
+  // 不轮询客户消息）。未保存草稿按 key 暂存，切换回来还在。
+  async function custOnScan() {
+    if (!dfyAlive() || dfyCustScanBusy) return;
+    dfyCustScanBusy = true;
+    try {
+      const identity = custIdentityFromDom();
+      const prevKey = dfyCustCurrent ? dfyCustCurrent.key : '';
+      dfyCustCurrent = identity;
+      await ensureCustomers();
+      paintCustBadge();
+      custMaybeDueToast();
+      if (identity && identity.key !== prevKey) {
+        const card = dfyCustomers[identity.key];
+        if (card && card.lang && setOutLang(card.lang)) {
+          const bar = document.getElementById('dfy-toolbar');
+          if (bar) showToast(bar, '已按客户卡切到' + outLangName() + '发文（' + (card.name || identity.title) + '）');
+        }
+        const panel = document.getElementById('dfy-customers');
+        if (panel && panel.classList.contains('dfy-show') && dfyCustView === 'current'
+          && (!dfyCustEditingKey || dfyCustEditingKey === prevKey)) {
+          dfyCustEditingKey = identity.key;
+          renderCustomerPanel();
+        }
+      }
+    } catch (e) { /* 页面结构变化时静默，下轮重试 */ }
+    dfyCustScanBusy = false;
+  }
+  function positionCustomerPanel() {
+    const panel = document.getElementById('dfy-customers');
+    const bar = document.getElementById('dfy-toolbar');
+    if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
+    const r = bar.getBoundingClientRect();
+    panel.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - panel.offsetWidth - 6))) + 'px';
+    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
+    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+  }
+  function custField(label, key, value, opts) {
+    const o = opts || {};
+    const lab = document.createElement('label');
+    if (o.wide) lab.className = 'dfy-c-wide';
+    const cap = document.createElement('span'); cap.textContent = label;
+    let input;
+    if (o.options) {
+      input = document.createElement('select');
+      for (const [val, text] of o.options) {
+        const op = document.createElement('option');
+        op.value = val; op.textContent = text;
+        if (val === value) op.selected = true;
+        input.appendChild(op);
+      }
+    } else if (o.area) {
+      input = document.createElement('textarea');
+      input.rows = o.rows || 2; input.value = value || '';
+    } else {
+      input = document.createElement('input');
+      input.type = o.type || 'text'; input.value = value || '';
+    }
+    input.dataset.custKey = key;
+    if (o.placeholder) input.placeholder = o.placeholder;
+    lab.append(cap, input);
+    return lab;
+  }
+  function custCollectForm(panel) {
+    const out = {};
+    panel.querySelectorAll('[data-cust-key]').forEach((el) => {
+      out[el.dataset.custKey] = el.value;
+    });
+    out.lastContactAt = custFromLocalInput(out.lastContactAt);
+    out.followAt = custFromLocalInput(out.followAt);
+    return out;
+  }
+  async function custSaveCurrent(bar, extraTimeline) {
+    const panel = document.getElementById('dfy-customers');
+    if (!panel || !dfyCustEditingKey) return null;
+    await ensureCustomers();
+    const identity = (dfyCustCurrent && dfyCustCurrent.key === dfyCustEditingKey)
+      ? dfyCustCurrent : null;
+    const old = dfyCustomers[dfyCustEditingKey] || null;
+    const base = old || custBlank(identity || { key: dfyCustEditingKey, title: '' });
+    const form = custCollectForm(panel);
+    const card = custSanitize({ ...base, ...form, key: dfyCustEditingKey }, dfyCustEditingKey);
+    if (!card) { showToast(bar, '客户名不能为空'); return null; }
+    card.timeline = old && Array.isArray(old.timeline) ? old.timeline.slice() : [];
+    card.createdAt = (old && old.createdAt) || Date.now();
+    card.updatedAt = Date.now();
+    if (identity) {
+      card.jid = identity.jid; card.phone = identity.phone;
+      card.isGroup = identity.isGroup; card.weak = identity.weak;
+    }
+    if (!old) custTimeline(card, '新建客户卡');
+    if (old && old.stage !== card.stage) custTimeline(card, '阶段：' + old.stage + ' → ' + card.stage);
+    if (card.followAt && (!old || +old.followAt !== +card.followAt)) {
+      custTimeline(card, '下次跟进：' + custFmtTime(card.followAt));
+    }
+    if (extraTimeline) custTimeline(card, extraTimeline);
+    dfyCustomers[card.key] = card;
+    delete dfyCustDrafts[card.key];
+    saveCustomers();
+    if (identity && card.lang && setOutLang(card.lang)) {
+      showToast(bar, '客户卡已保存，发文语种已切到' + outLangName());
+    } else {
+      showToast(bar, '客户卡已保存');
+    }
+    return card;
+  }
+  function custOpenChat(bar, card) {
+    const pane = document.querySelector('#pane-side') || document;
+    const items = pane.querySelectorAll(
+      '[data-testid="cell-frame-container"], [role="listitem"], [role="row"]');
+    let hit = null;
+    for (const item of items) {
+      const titled = item.querySelector('span[title]');
+      const t = titled ? (titled.getAttribute('title') || '').trim() : '';
+      const text = (item.innerText || '');
+      if ((card.name && t === card.name)
+        || (card.phone && text.replace(/[^\d]/g, '').includes(card.phone))) { hit = item; break; }
+    }
+    if (!hit) {
+      showToast(bar, '左侧列表没找到「' + card.name + '」，请手动搜索打开（列表没加载到这一条）', 5000);
+      return;
+    }
+    hit.click();
+    setTimeout(() => {
+      const now = custIdentityFromDom();
+      if (now && (now.key === card.key || now.title === card.name)) {
+        showToast(bar, '已打开「' + card.name + '」的聊天');
+        dfyCustEditingKey = card.key;
+        dfyCustView = 'current';
+        renderCustomerPanel();
+      } else {
+        showToast(bar, '没确认打开的是「' + card.name + '」，请核对当前聊天再发消息', 5000);
+      }
+    }, 700);
+  }
+  function custExport(bar) {
+    const payload = {
+      app: 'dfy-whatsapp-customers', version: 1, exportedAt: new Date().toISOString(),
+      cards: dfyCustomers || {},
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '客户卡备份-' + piToday() + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(bar, '客户卡已导出 JSON（只含客户卡数据）');
+  }
+  async function custImport(bar, file) {
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch (e) { showToast(bar, '导入失败：不是有效的 JSON 文件'); return; }
+    const rawCards = data && data.cards && typeof data.cards === 'object' ? data.cards
+      : (data && typeof data === 'object' && !Array.isArray(data) ? data : null);
+    if (!rawCards) { showToast(bar, '导入失败：文件里没有客户卡数据'); return; }
+    const incoming = {};
+    for (const [key, raw] of Object.entries(rawCards)) {
+      const card = custSanitize(raw, key);
+      if (card) incoming[card.key] = card;
+    }
+    const n = Object.keys(incoming).length;
+    if (!n) { showToast(bar, '导入失败：没有可识别的客户卡'); return; }
+    await ensureCustomers();
+    const clash = Object.keys(incoming).filter((k) => dfyCustomers[k]).length;
+    if (!confirm('导入 ' + n + ' 张客户卡？与现有客户合并'
+      + (clash ? '，其中 ' + clash + ' 张与现有同客户，将以导入的为准覆盖' : '') + '。')) return;
+    Object.assign(dfyCustomers, incoming);
+    saveCustomers();
+    renderCustomerPanel();
+    showToast(bar, '已导入 ' + n + ' 张客户卡');
+  }
+  function renderCustomerPanel() {
+    const panel = document.getElementById('dfy-customers');
+    const bar = document.getElementById('dfy-toolbar');
+    if (!panel || !bar || !dfyCustomers) return;
+    panel.querySelectorAll('.dfy-c-tab').forEach((t) => {
+      t.classList.toggle('dfy-active', t.dataset.view === dfyCustView);
+      if (t.dataset.view === 'due') {
+        const n = custDueCards().length;
+        t.textContent = '今天到期' + (n ? '（' + n + '）' : '');
+      }
+      if (t.dataset.view === 'list') {
+        t.textContent = '全部客户（' + Object.keys(dfyCustomers).length + '）';
+      }
+    });
+    const body = panel.querySelector('.dfy-c-body');
+    body.textContent = '';
+    const mkBtn = (label, cls, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.className = cls || 'dfy-c-mini';
+      b.onclick = fn;
+      return b;
+    };
+    const sec = (t) => {
+      const s = document.createElement('div'); s.className = 'dfy-c-sec'; s.textContent = t; return s;
+    };
+    if (dfyCustView === 'current') {
+      const identity = dfyCustCurrent;
+      if (!dfyCustEditingKey && identity) dfyCustEditingKey = identity.key;
+      if (!dfyCustEditingKey) {
+        const empty = document.createElement('div'); empty.className = 'dfy-c-empty';
+        empty.textContent = '先在左侧打开一个客户聊天，再点「客户」建卡；或到「全部客户」里看已有的卡。';
+        body.appendChild(empty);
+        return;
+      }
+      const saved = dfyCustomers[dfyCustEditingKey] || null;
+      const isCurrent = !!(identity && identity.key === dfyCustEditingKey);
+      const base = saved || custBlank(isCurrent ? identity : { key: dfyCustEditingKey, title: '' });
+      const draft = dfyCustDrafts[dfyCustEditingKey] || null;
+      const v = { ...base, ...(draft || {}) };
+      const banner = document.createElement('div'); banner.className = 'dfy-c-banner';
+      const nameEl = document.createElement('b');
+      nameEl.textContent = (saved ? saved.name : base.name) || '未命名客户';
+      banner.appendChild(nameEl);
+      const tags = [];
+      if (base.isGroup) tags.push('群聊');
+      if (base.phone) tags.push('+' + base.phone);
+      if (!isCurrent) tags.push('正在编辑的不是当前聊天');
+      if (tags.length) banner.appendChild(document.createTextNode('　' + tags.join(' · ')));
+      if (!saved) banner.appendChild(document.createTextNode('　还没建卡，填好点保存'));
+      if (base.weak) {
+        const warn = document.createElement('div'); warn.className = 'dfy-c-warn';
+        warn.textContent = '没识别到号码，这张卡按名字绑定：同名客户可能串卡，保存前请核对是本人。';
+        banner.appendChild(warn);
+      }
+      body.appendChild(banner);
+      const grid = document.createElement('div'); grid.className = 'dfy-c-grid';
+      grid.append(
+        custField('客户名/群名', 'name', v.name),
+        custField('首选语言（打开此客户自动切）', 'lang', v.lang,
+          { options: [['', '未设置'], ...DFY_OUT_LANGS] }),
+        custField('国家', 'country', v.country, { placeholder: '如：乌兹别克斯坦' }),
+        custField('城市', 'city', v.city, { placeholder: '如：塔什干' }),
+        custField('客户类型', 'type', v.type,
+          { options: DFY_CUST_TYPES.map((t) => [t, t]) }),
+        custField('阶段', 'stage', v.stage,
+          { options: DFY_CUST_STAGES.map((t) => [t, t]) }),
+        custField('数量', 'qty', v.qty, { placeholder: '如：550 樘' }),
+        custField('尺寸', 'size', v.size, { placeholder: '如：960×2050' }),
+        custField('型号/款式', 'model', v.model, { placeholder: '如：MM 8011 木纹' }),
+        custField('预算/已谈价格', 'budget', v.budget, { placeholder: '如：USD 85/樘' }),
+        custField('下一步', 'nextStep', v.nextStep,
+          { wide: true, placeholder: '如：等他确认数量后发 PI' }),
+        custField('最近联系', 'lastContactAt', custToLocalInput(v.lastContactAt),
+          { type: 'datetime-local' }),
+        custField('下次跟进提醒', 'followAt', custToLocalInput(v.followAt),
+          { type: 'datetime-local' }),
+        custField('备注', 'notes', v.notes,
+          { wide: true, area: true, rows: 2, placeholder: '重要信息记这里，不覆盖历史记录' }),
+      );
+      grid.addEventListener('input', () => {
+        dfyCustDrafts[dfyCustEditingKey] = custCollectForm(panel);
+      });
+      grid.addEventListener('change', () => {
+        dfyCustDrafts[dfyCustEditingKey] = custCollectForm(panel);
+      });
+      body.append(sec('客户资料'), grid);
+      const quick = document.createElement('div'); quick.className = 'dfy-c-row';
+      const quickLabel = document.createElement('span');
+      quickLabel.textContent = '提醒快捷：'; quickLabel.style.color = 'var(--dfy-p-sub)';
+      quickLabel.style.fontSize = '12px';
+      const setFollow = (ts) => {
+        const input = panel.querySelector('[data-cust-key="followAt"]');
+        if (input) input.value = custToLocalInput(ts);
+        dfyCustDrafts[dfyCustEditingKey] = custCollectForm(panel);
+        showToast(bar, '提醒设为 ' + custFmtTime(ts) + '，点保存生效');
+      };
+      quick.append(quickLabel,
+        mkBtn('明天', '', () => setFollow(custQuickDate(1))),
+        mkBtn('3天后', '', () => setFollow(custQuickDate(3))),
+        mkBtn('下周', '', () => setFollow(custQuickDate(7))),
+        mkBtn('清除提醒', '', () => setFollow(0)),
+      );
+      body.appendChild(quick);
+      const actions = document.createElement('div'); actions.className = 'dfy-c-actions';
+      actions.append(mkBtn('保存客户卡', 'dfy-c-primary', async () => {
+        if (await custSaveCurrent(bar)) renderCustomerPanel();
+      }));
+      actions.append(mkBtn('记为刚联系', '', async () => {
+        const input = panel.querySelector('[data-cust-key="lastContactAt"]');
+        if (input) input.value = custToLocalInput(Date.now());
+        if (await custSaveCurrent(bar, '已联系')) renderCustomerPanel();
+      }));
+      if (saved && saved.followAt) {
+        actions.append(
+          mkBtn('完成跟进', '', async () => {
+            const input = panel.querySelector('[data-cust-key="followAt"]');
+            if (input) input.value = '';
+            const last = panel.querySelector('[data-cust-key="lastContactAt"]');
+            if (last) last.value = custToLocalInput(Date.now());
+            if (await custSaveCurrent(bar, '完成跟进')) renderCustomerPanel();
+          }),
+          mkBtn('延后1天', '', async () => {
+            const input = panel.querySelector('[data-cust-key="followAt"]');
+            if (input) input.value = custToLocalInput(custPostponeAt(saved, 1));
+            if (await custSaveCurrent(bar, '提醒延后1天')) renderCustomerPanel();
+          }),
+          mkBtn('延后3天', '', async () => {
+            const input = panel.querySelector('[data-cust-key="followAt"]');
+            if (input) input.value = custToLocalInput(custPostponeAt(saved, 3));
+            if (await custSaveCurrent(bar, '提醒延后3天')) renderCustomerPanel();
+          }),
+        );
+      }
+      if (saved) {
+        actions.append(mkBtn('删除客户卡', 'dfy-c-mini dfy-c-del', () => {
+          if (!confirm('删除「' + saved.name + '」的客户卡和全部记录？删了不能恢复。')) return;
+          delete dfyCustomers[saved.key];
+          delete dfyCustDrafts[saved.key];
+          saveCustomers();
+          dfyCustEditingKey = identity ? identity.key : '';
+          renderCustomerPanel();
+          showToast(bar, '客户卡已删除');
+        }));
+      }
+      if (!isCurrent && identity) {
+        actions.append(mkBtn('回到当前客户', '', () => {
+          dfyCustEditingKey = identity.key;
+          renderCustomerPanel();
+        }));
+      }
+      body.appendChild(actions);
+      body.appendChild(sec('跟进记录（新的在上，不覆盖历史）'));
+      const tlRow = document.createElement('div'); tlRow.className = 'dfy-c-row';
+      const tlInput = document.createElement('input');
+      tlInput.placeholder = '加一条记录，如：已发目录，他说下周确认数量';
+      tlInput.style.flex = '1'; tlInput.style.minWidth = '180px';
+      const tlAdd = mkBtn('添加记录', '', async () => {
+        const text = tlInput.value.trim();
+        if (!text) { showToast(bar, '先写记录内容'); return; }
+        if (await custSaveCurrent(bar, text)) renderCustomerPanel();
+      });
+      tlInput.onkeydown = (ev) => { if (ev.key === 'Enter') tlAdd.click(); };
+      tlRow.append(tlInput, tlAdd);
+      body.appendChild(tlRow);
+      const tl = document.createElement('ul'); tl.className = 'dfy-c-tl';
+      const records = (saved && saved.timeline) || [];
+      if (!records.length) {
+        const li = document.createElement('li');
+        li.textContent = '还没有记录。保存客户卡、改阶段、设提醒都会自动记一条。';
+        tl.appendChild(li);
+      }
+      for (const rec of records.slice(0, 12)) {
+        const li = document.createElement('li');
+        const at = document.createElement('span'); at.className = 'dfy-c-tl-at';
+        at.textContent = rec.at ? custFmtTime(rec.at) : '';
+        li.append(at, document.createTextNode(rec.text));
+        tl.appendChild(li);
+      }
+      body.appendChild(tl);
+      const hint = document.createElement('div'); hint.className = 'dfy-c-hint';
+      hint.textContent = '数据只存在这台电脑的浏览器里，不上传；提醒只在 WhatsApp 网页打开时显示，网页关着不提醒；不会自动给客户发消息。';
+      body.appendChild(hint);
+      return;
+    }
+    // 全部客户 / 今天到期
+    const search = document.createElement('input');
+    search.className = 'dfy-c-search';
+    search.placeholder = '搜索客户名/国家/城市/型号/备注…';
+    search.value = dfyCustSearch;
+    search.oninput = () => { dfyCustSearch = search.value; renderCustomerPanel(); };
+    body.appendChild(search);
+    if (dfyCustView === 'list') {
+      const chips = document.createElement('div'); chips.className = 'dfy-c-row';
+      for (const [val, label] of [['all', '全部'], ['today', '今天到期'], ['overdue', '已逾期']]) {
+        const chip = mkBtn(label, 'dfy-c-chip' + (dfyCustFilter === val ? ' dfy-active' : ''), () => {
+          dfyCustFilter = val; renderCustomerPanel();
+        });
+        chips.appendChild(chip);
+      }
+      body.appendChild(chips);
+    }
+    const q = dfyCustSearch.trim().toLowerCase();
+    let cards = Object.values(dfyCustomers);
+    if (dfyCustView === 'due') cards = cards.filter((c) => custDueState(c));
+    else if (dfyCustFilter === 'today') cards = cards.filter((c) => custDueState(c) === 'today');
+    else if (dfyCustFilter === 'overdue') cards = cards.filter((c) => custDueState(c) === 'overdue');
+    if (q) {
+      cards = cards.filter((c) => [c.name, c.country, c.city, c.model, c.notes, c.stage, c.phone]
+        .join(' ').toLowerCase().includes(q));
+    }
+    cards.sort((a, b) => {
+      const fa = +a.followAt || Infinity, fb = +b.followAt || Infinity;
+      if (fa !== fb) return fa - fb;
+      return (+b.updatedAt || 0) - (+a.updatedAt || 0);
+    });
+    if (!cards.length) {
+      const empty = document.createElement('div'); empty.className = 'dfy-c-empty';
+      empty.textContent = dfyCustView === 'due'
+        ? '今天没有到期/逾期的跟进。'
+        : (q ? '没有匹配的客户卡。' : '还没有客户卡。打开一个客户聊天，点「当前客户」填好保存。');
+      body.appendChild(empty);
+      return;
+    }
+    for (const card of cards) {
+      const state = custDueState(card);
+      const item = document.createElement('div');
+      item.className = 'dfy-c-item' + (state ? ' dfy-' + state : '');
+      const main = document.createElement('div'); main.className = 'dfy-c-main';
+      main.title = '点击编辑这张客户卡';
+      const name = document.createElement('div'); name.className = 'dfy-c-name';
+      name.textContent = card.name + (card.isGroup ? '（群聊）' : '');
+      const meta = document.createElement('div'); meta.className = 'dfy-c-meta';
+      const bits = [card.stage, card.type !== '未确认' ? card.type : '',
+        [card.country, card.city].filter(Boolean).join(' '),
+        card.qty, card.model, card.budget].filter(Boolean);
+      meta.textContent = bits.join(' · ');
+      if (card.followAt) {
+        const due = document.createElement('div');
+        due.className = state === 'overdue' ? 'dfy-c-due-over'
+          : state === 'today' ? 'dfy-c-due-today' : 'dfy-c-meta';
+        due.textContent = (state === 'overdue' ? '已逾期跟进：' : '下次跟进：')
+          + custFmtTime(card.followAt) + (card.nextStep ? ' · ' + card.nextStep : '');
+        meta.appendChild(due);
+      } else if (card.nextStep) {
+        const nx = document.createElement('div');
+        nx.textContent = '下一步：' + card.nextStep;
+        meta.appendChild(nx);
+      }
+      main.append(name, meta);
+      main.onclick = () => {
+        dfyCustEditingKey = card.key;
+        dfyCustView = 'current';
+        renderCustomerPanel();
+      };
+      const acts = document.createElement('div'); acts.className = 'dfy-c-acts';
+      acts.append(mkBtn('打开聊天', '', () => custOpenChat(bar, card)));
+      if (card.followAt) {
+        acts.append(
+          mkBtn('完成', '', () => {
+            card.followAt = 0; card.lastContactAt = Date.now(); card.updatedAt = Date.now();
+            custTimeline(card, '完成跟进');
+            saveCustomers(); renderCustomerPanel();
+            showToast(bar, '「' + card.name + '」跟进已完成');
+          }),
+          mkBtn('延后1天', '', () => {
+            card.followAt = custPostponeAt(card, 1); card.updatedAt = Date.now();
+            custTimeline(card, '提醒延后1天到 ' + custFmtTime(card.followAt));
+            saveCustomers(); renderCustomerPanel();
+          }),
+        );
+      }
+      acts.append(mkBtn('删除', 'dfy-c-mini dfy-c-del', () => {
+        if (!confirm('删除「' + card.name + '」的客户卡和全部记录？删了不能恢复。')) return;
+        delete dfyCustomers[card.key];
+        delete dfyCustDrafts[card.key];
+        if (dfyCustEditingKey === card.key) dfyCustEditingKey = '';
+        saveCustomers(); renderCustomerPanel();
+        showToast(bar, '客户卡已删除');
+      }));
+      item.append(main, acts);
+      body.appendChild(item);
+    }
+  }
+  function ensureCustomerPanel(bar) {
+    let panel = document.getElementById('dfy-customers');
+    if (panel) return panel;
+    ensureStyle();
+    panel = document.createElement('div');
+    panel.id = 'dfy-customers';
+    const head = document.createElement('div'); head.className = 'dfy-c-head';
+    const title = document.createElement('span'); title.className = 'dfy-c-title';
+    title.textContent = '客户卡与跟进提醒';
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button'; exportBtn.textContent = '导出备份';
+    exportBtn.title = '把全部客户卡导出为 JSON 文件';
+    exportBtn.onclick = async () => { await ensureCustomers(); custExport(bar); };
+    const importBtn = document.createElement('button');
+    importBtn.type = 'button'; importBtn.textContent = '导入';
+    importBtn.title = '从备份 JSON 导入客户卡（合并，覆盖前会先确认）';
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file'; fileInput.accept = '.json,application/json';
+    fileInput.style.display = 'none';
+    importBtn.onclick = () => fileInput.click();
+    fileInput.onchange = () => {
+      if (fileInput.files && fileInput.files[0]) custImport(bar, fileInput.files[0]);
+      fileInput.value = '';
+    };
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'dfy-c-close'; close.textContent = '✕';
+    close.title = '关闭客户面板（也可点面板外或按 Esc）';
+    close.setAttribute('aria-label', '关闭客户面板');
+    close.onclick = (ev) => { ev.stopPropagation(); toggleCustomerPanel(bar, false); };
+    head.append(title, exportBtn, importBtn, close, fileInput);
+    const tabs = document.createElement('div'); tabs.className = 'dfy-c-tabs';
+    for (const [view, label] of [['current', '当前客户'], ['list', '全部客户'], ['due', '今天到期']]) {
+      const tab = document.createElement('button');
+      tab.type = 'button'; tab.className = 'dfy-c-tab'; tab.dataset.view = view;
+      tab.textContent = label;
+      tab.onclick = () => { dfyCustView = view; renderCustomerPanel(); };
+      tabs.appendChild(tab);
+    }
+    const body = document.createElement('div'); body.className = 'dfy-c-body';
+    panel.append(head, tabs, body);
+    document.body.appendChild(panel);
+    if (!panel.dataset.dfyCloseBound) {
+      panel.dataset.dfyCloseBound = '1';
+      const onCustDown = (ev) => {
+        if (!dfyAlive() || !panel.classList.contains('dfy-show')) return;
+        const t = ev.target;
+        if (t && t.closest && (t.closest('#dfy-customers') || t.closest('.dfy-cust-btn'))) return;
+        toggleCustomerPanel(bar, false);
+      };
+      document.addEventListener('pointerdown', onCustDown, true);
+      const onCustKey = (ev) => {
+        if (!dfyAlive() || ev.key !== 'Escape' || !panel.classList.contains('dfy-show')) return;
+        ev.preventDefault(); ev.stopPropagation();
+        toggleCustomerPanel(bar, false);
+      };
+      document.addEventListener('keydown', onCustKey, true);
+      dfyOnDispose(() => {
+        document.removeEventListener('pointerdown', onCustDown, true);
+        document.removeEventListener('keydown', onCustKey, true);
+      });
+    }
+    return panel;
+  }
+  async function toggleCustomerPanel(bar, force) {
+    const panel = ensureCustomerPanel(bar);
+    const show = force !== undefined ? force : !panel.classList.contains('dfy-show');
+    panel.classList.toggle('dfy-show', show);
+    const btn = bar.querySelector('.dfy-cust-btn');
+    if (btn) btn.classList.toggle('dfy-open', show);
+    if (show) {
+      togglePhrasePanel(bar, false);
+      togglePiPanel(bar, false);
+      dfyCustCurrent = custIdentityFromDom() || dfyCustCurrent;
+      await ensureCustomers();
+      if (dfyCustView === 'current' && dfyCustCurrent
+        && (!dfyCustEditingKey || !dfyCustomers[dfyCustEditingKey])) {
+        dfyCustEditingKey = dfyCustCurrent.key;
+      }
+      renderCustomerPanel();
+      positionCustomerPanel();
+      refreshGlass();
+    }
+  }
+  // 每分钟只刷新徽标/到期提示（页面内检查，不读客户消息、不联网）
+  const dfyCustTimer = setInterval(() => {
+    if (!dfyAlive()) { clearInterval(dfyCustTimer); return; }
+    if (dfyCustomers) { paintCustBadge(); custMaybeDueToast(); }
+  }, 60000);
+  dfyOnDispose(() => clearInterval(dfyCustTimer));
+  // 供本地自动化测试核对纯逻辑（不暴露客户数据）
+  try {
+    window.__dfyWaTranslateCustomers = {
+      parseJid: custParseJid, countryOf: custCountryOf, dueState: custDueState,
+      quickDate: custQuickDate, postponeAt: custPostponeAt, sanitize: custSanitize,
+      identityFromDom: custIdentityFromDom,
+    };
+  } catch (e) { /* ignore */ }
 
   // ---------- v3.8 自动更新 ----------
   // 助手负责查 version.json/下载/备份/覆盖；这里只负责发现新版、显示按钮、触发和重载。
@@ -5388,6 +6379,7 @@
       document.removeEventListener('keydown', langEsc, true);
     });
     langWrap.append(btnLang, langMenu);
+    dfyPaintLang = paintLang;
     paintLang();
     const btnGo = document.createElement('button');
     btnGo.type = 'button';
@@ -5408,6 +6400,15 @@
     btnPi.textContent = 'PI';
     btnPi.title = '自动 PI：填买家/产品/价格，生成英俄双语 PI PDF，可带产品图';
     btnPi.onclick = () => togglePiPanel(bar);
+    const btnCust = document.createElement('button');
+    btnCust.type = 'button';
+    btnCust.className = 'dfy-cust-btn';
+    btnCust.title = '客户卡与跟进提醒：记国家/数量/阶段/下次跟进';
+    const custLabel = document.createElement('span'); custLabel.textContent = '客户';
+    const custBadge = document.createElement('span');
+    custBadge.className = 'dfy-cust-badge'; custBadge.setAttribute('aria-label', '今天到期或已逾期的跟进数');
+    btnCust.append(custLabel, custBadge);
+    btnCust.onclick = () => toggleCustomerPanel(bar);
     const btnAuto = document.createElement('button');
     btnAuto.type = 'button';
     btnAuto.className = 'dfy-auto';
@@ -5537,7 +6538,7 @@
     btnMin.onclick = () => {
       const collapsed = bar.classList.toggle('dfy-collapsed');
       btnMin.textContent = collapsed ? '译' : '–';
-      if (collapsed) { langWrap.classList.remove('dfy-open'); setSettingsOpen(false); togglePhrasePanel(bar, false); togglePiPanel(bar, false); }
+      if (collapsed) { langWrap.classList.remove('dfy-open'); setSettingsOpen(false); togglePhrasePanel(bar, false); togglePiPanel(bar, false); toggleCustomerPanel(bar, false); }
       positionToolbar(bar);
     };
     btnGo.onclick = async () => {
@@ -5562,7 +6563,7 @@
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
     const dfyDivider = () => { const d = document.createElement('span'); d.className = 'dfy-divider'; d.setAttribute('aria-hidden', 'true'); return d; };
-    bar.append(langWrap, btnGo, dfyDivider(), btnPhrase, btnPi, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
+    bar.append(langWrap, btnGo, dfyDivider(), btnPhrase, btnPi, btnCust, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     /* v4.9.3 固定环境光已撤：不再采样环境色，只留光随指动+涟漪 */
@@ -5570,6 +6571,7 @@
     document.body.appendChild(bar);
     positionToolbar(bar);
     paintUpdateBtn();
+    ensureCustomers().then(() => paintCustBadge()).catch(() => {});
   }
 
   let timer = null;
@@ -5579,6 +6581,7 @@
       if (autoTranslate) collectRows().forEach(processRow);
       scanVoice();
       ensureToolbar();
+      custOnScan();
     } catch (e) { /* 页面结构变化时不抛错，下轮重试 */ }
   }
   function schedule() { // 防抖400ms：合并 WA 的连续重渲染，只扫一次（v3.4 语音更快被发现）
@@ -5587,11 +6590,11 @@
   }
   const isOwnNode = (n) => n.nodeType === 1 &&
     (n.classList.contains('dfy-translation') || n.classList.contains('dfy-voice-wrap') ||
-     n.id === 'dfy-toolbar' || n.id === 'dfy-toast' || n.id === 'dfy-phrases' || n.id === 'dfy-pi' || n.id === 'dfy-update-progress' || (n.closest && n.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')));
+     n.id === 'dfy-toolbar' || n.id === 'dfy-toast' || n.id === 'dfy-phrases' || n.id === 'dfy-pi' || n.id === 'dfy-customers' || n.id === 'dfy-update-progress' || (n.closest && n.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers')));
   const dfyObserver = new MutationObserver((mutations) => {
     // 只对 WA 自己的变化反应；我们插入译文/按钮/工具栏引起的变化一律忽略，断开跳动循环
     const relevant = mutations.some((m) => {
-      if (m.target && m.target.closest && m.target.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi')) return false;
+      if (m.target && m.target.closest && m.target.closest('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers')) return false;
       const nodes = [...m.addedNodes, ...m.removedNodes];
       return nodes.some((n) => !isOwnNode(n));
     });
@@ -5645,7 +6648,7 @@
   // teardown：更新重注入新版前由新版调用，停掉本版一切后台活动并删 UI（译文块保留给新版接管）
   window.__dfyWaTranslateCleanup = () => {
     dfyDisposers.splice(0).reverse().forEach((fn) => { try { fn(); } catch (e) { /* ignore */ } });
-    ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
+    ['dfy-toolbar','dfy-phrases','dfy-pi','dfy-customers','dfy-toast','dfy-update-progress','dfy-style','dfy-glass-svg']
       .forEach((id) => { const n = document.getElementById(id); if (n) n.remove(); });
     document.documentElement.classList.remove('dfy-refract');
     if (window.__dfyWaTranslateVersion === DFY_VERSION) delete window.__dfyWaTranslateVersion;
