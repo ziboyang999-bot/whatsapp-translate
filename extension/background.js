@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v5.2.1
+// WhatsApp 翻译助手 background service worker v5.2.2
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 // v4.5.0 免刷新更新：更新覆盖文件后 content 请求 dfy-reload，这里先记下
@@ -22,8 +22,13 @@ async function helperFetch(path, opts, timeoutMs) {
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch(HELPER + path, { cache: 'no-store', ...opts, signal: ctl.signal });
-    const data = await r.json().catch(() => ({}));
+    const data = await r.json().catch(() => null);
     if (!r.ok) return { ok: false, status: r.status, error: (data && data.error) || ('助手返回 HTTP ' + r.status) };
+    // v5.2.2：200 但不是 JSON（响应被掐/串话）不能当成功空数据回前端，
+    // 否则前端会误诊「助手版本太旧」。
+    if (!data || typeof data !== 'object') {
+      return { ok: false, status: r.status, error: '助手返回内容异常，请重启语音助手后再试' };
+    }
     return { ok: true, status: r.status, data };
   } catch (e) {
     console.warn('[dfy-bg] helper fetch failed:', path, e);
@@ -96,7 +101,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 const MSG_ROUTES = {
   'dfy-helper-health': ['/health', 'GET', 3000],
-  'dfy-update-check': ['/update/check', 'GET', 15000],
+  'dfy-update-check': ['/update/check', 'GET', 40000], // v5.2.2：助手多线路检查最长15秒+curl兜底，原15秒同限竞态会掐断响应
   'dfy-update-apply': ['/update/apply', 'POST', 180000],
   'dfy-update-status': ['/update/status', 'GET', 5000],
 };

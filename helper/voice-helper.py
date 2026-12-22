@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "5.2.1"
+VERSION = "5.2.2"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -1109,13 +1109,25 @@ class H(BaseHTTPRequestHandler):
             return
         if path in ("/version", "/update/check"):
             force = "force=1" in self.path
-            info = check_update(force=force)
+            try:
+                info = check_update(force=force)
+            except Exception as e:
+                # v5.2.2：查更新内部异常也必须回带 update 字段的 JSON，
+                # 断连接/空响应会被扩展误诊成「助手版本太旧」。
+                print("update check error: " + str(e)[:200], flush=True)
+                info = {"configured": True, "current": current_extension_version(),
+                        "latest": None, "update_available": False, "notes": "",
+                        "error": "查更新异常：" + str(e)[:160],
+                        "checked_at": datetime.now().isoformat(timespec="seconds"),
+                        "source": "", "attempts": 0, "ok_sources": 0}
             self._json(200, {"ok": True, "service": "dfy-voice-helper", "version": VERSION,
+                             "update_api": 1,
                              "extension_version": current_extension_version(),
                              "update": _public_update(info)})
             return
         if path == "/health":
             body = json.dumps({"ok": True, "service": "dfy-voice-helper", "version": VERSION,
+                               "update_api": 1,
                                "model": MODEL_NAME, "model_ready": _model_ready,
                                "model_error": _model_error, "cached": len(_cache),
                                "pid": os.getpid(), "started_at": _STARTED_AT}).encode()

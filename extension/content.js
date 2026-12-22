@@ -1,4 +1,9 @@
-// WhatsApp 翻译助手 v5.2.1（大肥鱼）
+// WhatsApp 翻译助手 v5.2.2（大肥鱼）
+// v5.2.2：修查更新误报「语音助手版本太旧（v5.2.1）」——后台查更新超时15秒与
+// 助手多线路检查15秒同限竞态，慢线路时响应被掐/异常被误诊成助手太旧。后台超时
+// 提到40秒、前端45秒；响应缺 update 字段先自动重试一次（第二次走助手60秒缓存）；
+// 只有助手版本真比扩展旧才报太旧，同版异常明说重启助手。助手查更新接口异常也
+// 保证返回带 update 字段的 JSON，不再断连接。
 // v5.2.1：修 Mac 查更新全线路失败——helper 用 certifi 证书+系统/环境代理，
 // urllib 失败再用系统 curl 兜底（不关证书校验），错误按证书/DNS/代理/超时分类提示；
 // 降更新并发，Mac 提示改 .command。旧 Mac 需手动覆盖一次。
@@ -109,7 +114,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.2.1';
+  const DFY_VERSION = '5.2.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -2932,7 +2937,7 @@
   }
   const HELPER_ROUTES = {
     health: ['/health', 'GET', 2500],
-    'update-check': ['/update/check', 'GET', 35000],
+    'update-check': ['/update/check', 'GET', 45000],
     'update-apply': ['/update/apply', 'POST', 180000],
     'update-status': ['/update/status', 'GET', 5000],
     transcribe: ['/transcribe', 'POST', 180000],
@@ -2948,7 +2953,7 @@
       if (blob) { msg.audioBase64 = await blobToBase64(blob); msg.contentType = blob.type || 'audio/ogg'; }
       if (language) msg.language = language;
       let resp;
-      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 33000
+      const timeoutMs = kind === 'health' ? 4000 : kind === 'update-check' ? 45000
         : kind === 'update-status' ? 6000 : 190000;
       try {
         resp = await Promise.race([
@@ -5883,13 +5888,24 @@
       return { error: '语音助手没开或无响应（' + classifyHelperError(e) + '）', helperVer };
     }
     try {
-      const r = await helperRequest('update-check', null, !!manual);
+      let r = await helperRequest('update-check', null, !!manual);
+      // v5.2.2：响应缺 update 字段不再直接判助手太旧——慢线路超时竞态/响应异常
+      // 也会这样。先自动重试一次：第二次不 force，走助手 60 秒结果缓存，秒回。
+      if (!r || !r.update) {
+        try { r = await helperRequest('update-check', null, false); } catch (e2) { /* 保留首次结果走下面分类 */ }
+      }
       const u = (r && r.update) || {};
       // 助手磁盘 manifest/.installed-version 是已装真相：比前端记录新就采纳
       if (u.current) dfyRefreshOwnVersion(String(u.current));
-      // 旧助手可能没有 update 字段/ configured 字段：当作旧版提示，不假装最新
       if (!r || !r.update) {
-        return { error: '语音助手版本太旧（v' + (helperVer || '未知') + '），不支持新版查更新', helperVer };
+        // 只有助手版本真比扩展旧才报太旧；同版/更新还缺字段是响应异常，给可执行恢复路径
+        if (helperVer && verNewer(DFY_OWN_VERSION, helperVer)) {
+          return { error: '语音助手版本太旧（v' + helperVer + '），不支持新版查更新，请双击 helper/'
+            + DFY_STOP_SCRIPT + ' 再双击 ' + DFY_START_SCRIPT + ' 重启助手，或手动覆盖新版包一次', helperVer };
+        }
+        return { error: '语音助手查更新响应异常（v' + (helperVer || '未知')
+          + '），请双击 helper/' + DFY_STOP_SCRIPT + ' 再双击 ' + DFY_START_SCRIPT
+          + ' 重启助手后，再点一次检查更新', helperVer };
       }
       // 清旧清单缓存：latest <= 当前一律丢弃（防降级循环），并清已提示标记
       dfyUpdateInfo = (u.configured && u.latest && verNewer(u.latest, DFY_OWN_VERSION))
@@ -5902,6 +5918,21 @@
         checkedAt: u.checked_at || '', error: u.error ? String(u.error).slice(0, 240) : '',
         helperVer: String(r.version || helperVer || '') };
     } catch (e) {
+      // v5.2.2：首次 force 检查慢线路超时，助手那边其实已算完并缓存60秒，
+      // 自动再查一次（不 force）多半秒回，不让用户看到超时就放弃。
+      try {
+        const r2 = await helperRequest('update-check', null, false);
+        if (r2 && r2.update) {
+          const u2 = r2.update;
+          if (u2.current) dfyRefreshOwnVersion(String(u2.current));
+          dfyUpdateInfo = (u2.configured && u2.latest && verNewer(u2.latest, DFY_OWN_VERSION))
+            ? { latest: u2.latest, notes: u2.notes || '' } : null;
+          paintUpdateBtn();
+          return { hasNew: !!dfyUpdateInfo, latest: dfyUpdateInfo && dfyUpdateInfo.latest,
+            checkedAt: u2.checked_at || '', error: u2.error ? String(u2.error).slice(0, 240) : '',
+            helperVer: String(r2.version || helperVer || '') };
+        }
+      } catch (e2) { /* 重试也失败，报首次错误 */ }
       return { error: classifyHelperError(e), helperVer };
     }
   }
