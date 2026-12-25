@@ -1,16 +1,21 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.2.2
-// @description  外文实时译中文（含自己发的）；输入中文一键译所选语种（不自动发送）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
+// @version      5.3.0
+// @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
 
 
-
-// WhatsApp 翻译助手 v5.2.2（大肥鱼）
+// WhatsApp 翻译助手 v5.3.0（大肥鱼）
+// v5.3.0：文字翻译去中式直译——先把中文商务简称/省略句展开成完整原意再译，
+// 译后用门业术语表和当地商务说法润色；14条预置话术俄/英用人工自然译文；
+// 数字/价格/型号/尺寸/电话/链接做关键信息校验，丢失就占位保护重译；
+// Chrome 本机 Translator 语言包已下载时与 Google 并行候选评分择优，不自动
+// 下载、不新增第三方服务/Key。纯手机号/链接/邮箱/验证码/型号/金额/尺寸不译，
+// 正文抽取只认 selectable/copyable 节点，不再全行兜底抓别家扩展 UI 文案。
 // v5.2.2：修查更新误报「语音助手版本太旧（v5.2.1）」——后台查更新超时15秒与
 // 助手多线路检查15秒同限竞态，慢线路时响应被掐/异常被误诊成助手太旧。后台超时
 // 提到40秒、前端45秒；响应缺 update 字段先自动重试一次（第二次走助手60秒缓存）；
@@ -126,7 +131,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.2.2';
+  const DFY_VERSION = '5.3.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -2260,7 +2265,7 @@
   const hashOf = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + t.length; };
   // sessionStorage 缓存：页面刷新/虚拟列表重渲染后同步命中，不再请求、不再闪
   try {
-    const saved = JSON.parse(sessionStorage.getItem('dfyCacheV23') || '{}');
+    const saved = JSON.parse(sessionStorage.getItem('dfyCacheV53') || '{}');
     Object.entries(saved).slice(-300).forEach(([k, v]) => cache.set(k, v));
   } catch (e) { /* ignore */ }
   let saveTimer = null;
@@ -2268,7 +2273,7 @@
     if (saveTimer) return;
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      try { sessionStorage.setItem('dfyCacheV23', JSON.stringify(Object.fromEntries([...cache].slice(-300)))); } catch (e) { /* ignore */ }
+      try { sessionStorage.setItem('dfyCacheV53', JSON.stringify(Object.fromEntries([...cache].slice(-300)))); } catch (e) { /* ignore */ }
     }, 1000);
   }
   const normalizeZh = (t) => (t || '').split('\n').map((l) => l.trim()).join('\n')
@@ -2294,7 +2299,19 @@
   if (!DFY_OUT_LANGS.some(([c]) => c === outLang)) outLang = 'ru';
 
   const isChinese = (t) => ((t.match(/[\u4e00-\u9fff]/g) || []).length) / Math.max(t.length, 1) > 0.3;
-  const skipText = (t) => /^https?:\/\/\S+$/.test(t) || !/[\p{L}]/u.test(t);
+  // 纯手机号/链接/邮箱/验证码/型号/金额/尺寸没有可译文字，直接跳过不显示译文；
+  // 混合消息保留号码链接原样（翻译链路占位保护），只译文字部分。
+  const hasTranslatableText = (t) => {
+    const rest = String(t || '')
+      .replace(/https?:\/\/[^\s]+|www\.[^\s]+/gi, ' ')
+      .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, ' ')
+      .replace(/\+?\d[\d\s()\-]{5,}\d/g, ' ')
+      .replace(/\b[A-Z]{1,6}(?:[- ]\d{2,}|\d{2,})[A-Za-z0-9-]*\b/g, ' ')
+      .replace(/\b(?:FOB|CIF|EXW|OEM)\b/gi, ' ')
+      .replace(/\d+(?:[.,]\d+)?\s*(?:%|mm|cm|kg|USD|EUR|CNY|RMB|\$|€|₽)?/gi, ' ');
+    return ((rest.match(/\p{L}/gu) || []).length >= 2);
+  };
+  const skipText = (t) => !hasTranslatableText(t);
   const guessLang = (t) => (/[\u0400-\u04ff]/.test(t) ? 'ru' : 'en');
 
   async function fetchText(url, timeoutMs) {
@@ -2306,10 +2323,333 @@
     if (!r.ok) throw new Error('http ' + r.status);
     return r.text();
   }
+  // ---------- v5.3.0 自然商务翻译 ----------
+  // 旧链路把中文商务简称逐字喂给 Google，结果常带中文语序。新链路先把原意
+  // 展开成完整自然句，再翻译，最后用门业术语表和当地商务说法润色；数字、
+  // 型号、尺寸、链接、电话等关键信息做校验，丢了就用占位保护重译一次。
+  // Chrome 本机 Translator 语言包若已下载，会与 Google 并行出候选并按术语/
+  // 关键信息/生硬表达评分择优；不自动下载语言包，不新增第三方服务或 Key。
+  const DFY_PHRASE_TRANSLATIONS = {
+    '您好！我是中国钢质入户门工厂的，我们生产防盗入户门，工厂直供。': {
+      ru: 'Здравствуйте! Мы — завод стальных входных дверей в Китае, поставляем напрямую с производства.',
+      en: 'Hello! We manufacture steel entrance doors in China and supply them directly from our factory.',
+    },
+    '我把我们的产品目录发给您，您先看看款式，有喜欢的告诉我型号。': {
+      ru: 'Отправляю вам наш каталог. Посмотрите модели, а если что-то понравится — пришлите номер модели.',
+      en: 'I’m sending you our catalog. Have a look at the models, and if you like any of them, just send me the model number.',
+    },
+    '请问您大概需要多少樘？是批发经销还是自己零售？': {
+      ru: 'Подскажите, пожалуйста, сколько дверей вам нужно? Вы закупаете для продажи или для себя?',
+      en: 'How many doors do you need, roughly? Are you buying for resale or for your own use?',
+    },
+    '价格按樘算，是工厂出厂价。您告诉我型号、尺寸和数量，我马上给您算准确价格。': {
+      ru: 'Цена указана за одну дверь с завода. Пришлите модель, размер и количество — сразу рассчитаю точную цену.',
+      en: 'The price is per door, ex-factory. Send me the model, size and quantity, and I’ll work out the exact price right away.',
+    },
+    '我们做批发和 OEM 定制，可以按您的要求改尺寸、颜色和锁具。': {
+      ru: 'Работаем с оптовыми заказами и OEM: можем изменить размер, цвет и замок под ваши требования.',
+      en: 'We handle wholesale and OEM orders, and can adjust the size, color and lock to your requirements.',
+    },
+    '尺寸可以定制，您把门洞的宽和高发给我，我确认能不能做。': {
+      ru: 'Размер можно сделать под заказ. Пришлите ширину и высоту проёма — проверю, сможем ли изготовить.',
+      en: 'Custom sizes are available. Send me the width and height of the opening, and I’ll check whether we can make it.',
+    },
+    '一般生产周期在确认订单后开始算，具体天数我确认数量后告诉您。': {
+      ru: 'Срок производства отсчитывается после подтверждения заказа. Точное количество дней скажу, когда буду знать объём заказа.',
+      en: 'Production time starts once the order is confirmed. I’ll confirm the exact number of days once I know the quantity.',
+    },
+    '第一次合作有优惠，可以先少量订一批试试，卖得好再加量。': {
+      ru: 'На первый заказ сделаем скидку. Можно начать с небольшой партии, а если продажи пойдут хорошо — увеличить объём.',
+      en: 'We can offer a discount on your first order. You can start with a small batch and increase the quantity if it sells well.',
+    },
+    '付款方式我们可以商量，一般是先付定金，生产好发货前付尾款。': {
+      ru: 'По оплате можем договориться. Обычно сначала вносится депозит, а остаток оплачивается перед отгрузкой.',
+      en: 'We can discuss the payment terms. Usually a deposit is paid first, and the balance before shipment.',
+    },
+    '我们可以帮您安排发货到您的城市，运费我帮您询价后告诉您。': {
+      ru: 'Можем организовать доставку в ваш город. Стоимость перевозки уточню и сразу вам сообщу.',
+      en: 'We can arrange delivery to your city. I’ll check the shipping cost and let you know.',
+    },
+    '我们的门配土耳其锁具，厚钢板，木纹饰面，质量可靠。': {
+      ru: 'Наши двери комплектуются турецкими замками: толстая сталь, отделка под дерево, качество надёжное.',
+      en: 'Our doors come with Turkish locks, thick steel and a wood-grain finish, so the quality is reliable.',
+    },
+    '您好，目录看过了吗？有看中的款式吗？我可以给您算个优惠价。': {
+      ru: 'Здравствуйте! Удалось посмотреть каталог? Какая модель понравилась? Могу рассчитать для вас хорошую цену.',
+      en: 'Hello! Have you had a chance to look through the catalog? Which model do you like? I can work out a good price for you.',
+    },
+    '您考虑得怎么样了？现在下单生产排期比较快，晚了可能要排队。': {
+      ru: 'Что скажете? Если подтвердите заказ сейчас, производство начнётся быстрее; позже может образоваться очередь.',
+      en: 'What do you think? If you confirm the order now, production can start sooner; later there may be a queue.',
+    },
+    '谢谢您的信任，有任何问题随时联系我。': {
+      ru: 'Спасибо за доверие! Если появятся вопросы, пишите в любое время.',
+      en: 'Thank you for your trust. Feel free to message me anytime if you have any questions.',
+    },
+  };
+
+  function detectSourceLang(text, sl) {
+    if (sl && sl !== 'auto') return sl;
+    if (/[іїєґІЇЄҐ]/.test(text)) return 'uk';
+    if (/[\u0400-\u04ff]/.test(text)) return 'ru';
+    if (/[\u4e00-\u9fff]/.test(text)) return 'zh-CN';
+    return 'en';
+  }
+
+  // 把商务简称/省略句展开成完整原意，避免翻译引擎按中文语序逐字硬译。
+  // 只补足句法和行业语境，不新增价格、承诺或原文没有的条件。
+  function prepareSource(text, sl, tl) {
+    let t = String(text || '').replace(/\r\n?/g, '\n').trim();
+    const src = detectSourceLang(t, sl);
+    if (src === 'zh-CN' || src === 'zh') {
+      const rules = [
+        [/这个价格确实做不了|这个价格做不了|这价格做不了|价格做不了/g, '按这个价格我们确实做不了'],
+        [/量大一点|数量大一点/g, '如果订单数量再大一些'],
+        [/再跟工厂申请一下|再向工厂申请一下/g, '再向工厂争取一个更好的价格'],
+        [/量大可谈|量大价优|量大优惠/g, '如果订单数量大，价格还可以商量'],
+        [/跟工厂申请一下|向工厂申请一下/g, '向工厂争取一下'],
+        [/您把(.+?)发我/g, '请把$1发给我'],
+        [/我按(.+?)给您算/g, '我先按$1为您计算'],
+        [/目录发您了/g, '我已经把目录发给您了'],
+        [/看中哪一款把型号/g, '看中哪一款，就把型号'],
+        [/我直接报准确价格/g, '我马上给您报准确价格'],
+        [/每樘(?![门扇])/g, '每樘门'],
+        [/钢板(\d)/g, '钢板厚度$1'],
+        [/，木纹装饰面，/g, '，表面是木纹装饰面，'],
+        [/，土耳其门锁，/g, '，配土耳其门锁，'],
+        [/门洞宽高/g, '门洞的宽度和高度'],
+        [/门洞尺寸/g, '门洞的宽度和高度'],
+        [/把型号发我|型号发我/g, '把型号发给我'],
+        [/看中哪款/g, '看中哪一款'],
+        [/报准确价/g, '报准确价格'],
+        [/先付(\d+(?:\.\d+)?%)定金/g, '先支付$1定金'],
+        [/生产大概(\d+)天/g, '生产时间大约需要$1天'],
+        [/尾款发货前付清|尾款发货前付/g, '剩余尾款在发货前付清'],
+        [/发货前付尾款/g, '在发货前付清剩余尾款'],
+        [/运费要您承担|运费您承担/g, '运费由您承担'],
+        [/样品费后面可抵扣|样品费可抵扣/g, '样品费用在之后正式下单时可以抵扣'],
+        [/后面下单可以抵扣/g, '之后正式下单时可以抵扣'],
+        [/运费另算/g, '运费需要另外计算'],
+        [/不含运费/g, '价格不包含运费'],
+        [/含运费/g, '价格包含运费'],
+        [/出厂价/g, '工厂出厂价格'],
+        [/土耳其锁具/g, '土耳其门锁'],
+        [/木饰面/g, '木纹装饰面'],
+        
+        [/门框/g, '门框'],
+        [/铰链/g, '门铰链'],
+        [/交期/g, '交货时间'],
+        [/生产排期/g, '生产排队时间'],
+        [/批发经销还是自己零售/g, '是批发经销，还是自己零售'],
+        [/(\d+(?:\.\d+)?)\s*樘(?![门扇])/g, '$1樘门'],
+        [/多少樘(?![门扇])/g, '多少樘门'],
+        [/我先按(\d+(?:\.\d+)?×\d+(?:\.\d+)?)为您计算，(\d+樘门)的工厂出厂价格/g, '我先按尺寸$1、数量$2，为您计算工厂出厂价格'],
+        [/这款价格包含运费到(.+?)(?=，|。|$)/g, '这款价格包含运费，送到$1'],
+      ];
+      for (const [re, rep] of rules) t = t.replace(re, rep);
+      // 无句末标点的完整意思补句号，引擎更容易按完整句重组语序；列表/短标题不动
+      if (t.length >= 8 && !/[。！？.!?：:；;\n]$/.test(t) && !/^[-•\d]/.test(t)) t += '。';
+    } else if (src === 'ru' || src === 'uk') {
+      t = t
+        .replace(/Сколько будет до\s+([^?？]+?)\s+с доставкой/gi, 'Сколько будет стоить с доставкой до $1')
+        .replace(/Что можете сделать по цене/gi, 'Можете предложить цену получше')
+        .replace(/Получается дорого/gi, 'Это дороговато')
+        .replace(/(?<!дверной\s)(?<!дверного\s)(?<!дверным\s)замок/gi, 'дверной замок')
+        .replace(/(?<!дверного\s)замка/gi, 'дверного замка')
+        .replace(/\bшт\.?(?=\s|$|[,.!?])/gi, 'дверей')
+        .replace(/\bспс\b/gi, 'спасибо')
+        .replace(/\bпож\.?\b/gi, 'пожалуйста')
+        .replace(/\bинфо\b/gi, 'информация');
+    } else if (src === 'en') {
+      t = t
+        .replace(/(\d+(?:\.\d+)?)\s+by\s+(\d+(?:\.\d+)?)/gi, '$1×$2')
+        .replace(/\bMOQ\b/g, 'minimum order quantity')
+        .replace(/\blead time\b/gi, 'production time')
+        .replace(/\bcan you (?:do|make) (\d+(?:\.\d+)?×\d+(?:\.\d+)?)/gi, 'can you make it in size $1')
+        .replace(/\bquote (FOB|CIF|EXW)\b/gi, 'quote your $1 price')
+        .replace(/\bpcs\.?\b/gi, 'pieces');
+    }
+    return t;
+  }
+
+  const DFY_CRITICAL_RE = /(https?:\/\/[^\s]+|www\.[^\s]+|[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d\s()\-]{7,}\d|\b[A-Z]{1,6}(?:[- ]\d{2,}|\d{2,})[A-Za-z0-9-]*\b|\d+(?:[.,]\d+)?\s*[×xX*]\s*\d+(?:[.,]\d+)?(?:\s*[×xX*]\s*\d+(?:[.,]\d+)?)?|\d+(?:[.,]\d+)?\s*(?:%|mm|cm|kg|USD|EUR|CNY|RMB|\$|€|₽)?)/g;
+  function criticalTokens(text) {
+    return (String(text || '').match(DFY_CRITICAL_RE) || [])
+      .map((x) => x.trim()).filter(Boolean);
+  }
+  const normCritical = (s) => String(s || '').toLowerCase()
+    .replace(/,/g, '.').replace(/[×x*]/g, 'x').replace(/[\s()\-]/g, '');
+  function preservesCritical(source, out) {
+    const hay = normCritical(out);
+    const counts = new Map();
+    for (const tok of criticalTokens(source)) {
+      const n = normCritical(tok);
+      if (!n) continue;
+      counts.set(n, (counts.get(n) || 0) + 1);
+    }
+    for (const [tok, need] of counts) {
+      let found = 0; let at = 0;
+      while (true) {
+        const i = hay.indexOf(tok, at);
+        if (i < 0) break;
+        found++; at = i + tok.length;
+      }
+      if (found < need) return false;
+    }
+    return true;
+  }
+  function protectCritical(text, all) {
+    const saved = [];
+    const re = all ? DFY_CRITICAL_RE
+      : /(https?:\/\/[^\s]+|www\.[^\s]+|[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d\s()\-]{7,}\d)/g;
+    const protectedText = String(text).replace(re, (m) => {
+      saved.push(m);
+      return '[[DFY' + saved.length + ']]';
+    });
+    return { text: protectedText, saved };
+  }
+  function restoreCritical(text, saved) {
+    let out = String(text || '');
+    saved.forEach((value, i) => {
+      const re = new RegExp('\\[\\[\\s*DFY\\s*' + (i + 1) + '\\s*\\]\\]', 'gi');
+      out = out.replace(re, value);
+    });
+    return out;
+  }
+
+  // 译后润色：修机器直译最常见的生硬说法，统一门业术语。
+  function polishTranslation(out, source, sl, tl) {
+    let t = normalizeZh(String(out || ''))
+      .replace(/\[\[\s*DFY\s*\d+\s*\]\]/gi, '')
+      .replace(/\s+([,.!?;:%)])/g, '$1')
+      .replace(/([(])\s+/g, '$1');
+    const src = detectSourceLang(source, sl);
+    if (tl === 'ru') {
+      t = t
+        .replace(/франко-заводскую цену/gi, 'цену с завода')
+        .replace(/франко-заводская цена/gi, 'цена с завода')
+        .replace(/заводскую цену/gi, 'цену с завода')
+        .replace(/заводская цена/gi, 'цена с завода')
+        .replace(/я могу снова подать заявку на завод/gi, 'я могу ещё раз согласовать цену с заводом')
+        .replace(/подать заявку на завод/gi, 'согласовать с заводом')
+        .replace(/если количество больше/gi, 'если объём заказа будет больше')
+        .replace(/сначала (?:оплатите|заплатите)\s+(\d+(?:[.,]\d+)?%)\s+депозита/gi, (m, n) => (m[0] === 'С' ? 'Сначала' : 'сначала') + ' внесите депозит ' + n)
+        .replace(/изготовление занимает около/gi, (m) => (m[0] === 'И' ? 'Производство' : 'производство') + ' займёт около')
+        .replace(/срок изготовления примерно/gi, (m) => (m[0] === 'С' ? 'Срок' : 'срок') + ' производства — примерно')
+        .replace(/оставшуюся сумму перед (?:доставкой|отправкой)/gi, 'остаток перед отгрузкой')
+        .replace(/срок изготовления/gi, 'срок производства')
+        .replace(/(\d+)\s+шт\./gi, (m, n) => (/樘/.test(source) ? n + ' дверей' : m))
+        .replace(/за шт\./gi, (m) => (/樘/.test(source) ? 'за дверь' : m))
+        .replace(/(\d+)\s+штук за дверь/gi, '$1 дверей')
+        .replace(/(\d+)\$/g, '$1 $')
+        .replace(/(\d+)\s+единиц\b/gi, '$1 дверей')
+        .replace(/какой из них вам нравится/gi, 'какая модель вам понравилась')
+        .replace(/просто пришлите мне номер модели/gi, 'пришлите мне её номер')
+        .replace(/дверной проем/gi, 'дверной проём')
+        .replace(/позвольте мне сначала рассчитать/gi, 'сначала рассчитаю')
+        .replace(/мы действительно не можем сделать это по такой цене/gi, 'по такой цене мы действительно не сможем сделать');
+    } else if (tl === 'en') {
+      t = t
+        .replace(/the (?:sample )?freight will be borne by you/gi, 'the shipping cost is on you')
+        .replace(/will be borne by you/gi, 'is on you')
+        .replace(/when you place an official order later/gi, 'when you place the actual order later')
+        .replace(/, which can be deducted when/gi, '; we can deduct it when')
+        .replace(/this cost can be deducted/gi, 'we can deduct this cost')
+        .replace(/factory price/gi, 'ex-factory price')
+        .replace(/send me the width and height of door opening/gi, 'send me the width and height of the door opening')
+        .replace(/samples can be made/gi, 'we can make a sample');
+      if (t) t = t[0].toUpperCase() + t.slice(1);
+    } else if (tl === 'zh-CN' || tl === 'zh') {
+      if (/замок|замка/i.test(source)) {
+        t = t.replace(/城堡/g, '门锁').replace(/土耳其风格/g, '土耳其锁');
+      }
+      t = t
+        .replace(/事实证明它很贵/g, '价格确实偏高')
+        .replace(/事实证明很贵/g, '价格确实偏高')
+        .replace(/竞争对手更便宜/g, '别人家更便宜')
+        .replace(/这个价格你能做什么/g, '价格方面能优惠多少')
+        .replace(/你能提供更好的价格吗/g, '价格能再优惠一点吗')
+        .replace(/只是为了门锁是土耳其的/g, '门锁要是土耳其的')
+        .replace(/上海离岸价格/g, '上海 FOB 价')
+        .replace(/离岸价格/g, 'FOB 价')
+        .replace(/(\d+(?:\.\d+)?)\s*毫米钢(?!板)/g, '$1mm 钢板')
+        .replace(/^您需要一扇/g, '需要一樘')
+        .replace(/一扇门/g, '一樘门')
+        .replace(/(\d+)\s*(?:块|件)(?=[，。,.]|$)/g, (m, n) =>
+          (/двер|шт|door|piece/i.test(source) ? n + '樘' : m))
+        .replace(/\s+([，。！？；：])/g, '$1');
+      const ship = source.match(/Сколько будет (?:стоить )?с доставкой до\s+([^?？]+)/i) ||
+        source.match(/Сколько будет до\s+([^?？]+?)\s+с доставкой/i);
+      if (ship && /需要多长时间|多久/.test(t)) {
+        t = t.replace(/送货到(.+?)需要多长时间/, '到$1含运费一共多少钱');
+      }
+    }
+    if (tl === 'ru' || tl === 'en') {
+      t = t.replace(/(^|[.!?]\s+)([a-zа-яё])/g,
+        (m, pre, ch) => pre + ch.toUpperCase());
+    }
+    return t.trim();
+  }
+
+  const DFY_GLOSSARY = [
+    [/入户门|防盗门/, { ru: /входн\w*\s+двер/i, en: /entrance door|security door/i }],
+    [/门框/, { ru: /дверн\w*\s+коробк|коробк\w*\s+двер/i, en: /door frame/i }],
+    [/门扇/, { ru: /дверн\w*\s+полотн|полотн\w*\s+двер/i, en: /door leaf|door slab/i }],
+    [/锁具|门锁/, { ru: /замок|замками/i, en: /\block\b/i }],
+    [/把手/, { ru: /ручк/i, en: /\bhandle\b/i }],
+    [/铰链/, { ru: /петл/i, en: /hinge/i }],
+    [/钢板/, { ru: /стал/i, en: /steel/i }],
+    [/木纹|木饰面/, { ru: /под дерево|древесин/i, en: /wood/i }],
+    [/出厂价/, { ru: /с завода/i, en: /ex-factory/i }],
+    [/批发/, { ru: /опт/i, en: /wholesale/i }],
+    [/定金/, { ru: /депозит|предоплат/i, en: /deposit/i }],
+    [/尾款/, { ru: /остаток/i, en: /balance/i }],
+    [/运费/, { ru: /доставк|перевозк/i, en: /shipping|freight|delivery/i }],
+    [/样品/, { ru: /образец|образца/i, en: /sample/i }],
+    [/замок/i, { 'zh-CN': /锁/ }],
+    [/двер/i, { 'zh-CN': /门/ }],
+    [/цена|стоит/i, { 'zh-CN': /价|多少钱/ }],
+    [/доставк/i, { 'zh-CN': /运费|送货|配送|到/ }],
+    [/\block\b/i, { 'zh-CN': /锁/ }],
+    [/steel/i, { 'zh-CN': /钢/ }],
+    [/FOB/i, { 'zh-CN': /FOB/ }],
+  ];
+  const DFY_AKWARD = [
+    /франко-завод/i, /подать заявку на завод/i, /позвольте мне/i,
+    /will be borne by you/i, /official order/i,
+    /事实证明它很贵/, /这个价格你能做什么/, /城堡/, /离岸价格/,
+  ];
+  function scoreTranslation(out, source, sl, tl) {
+    if (!out) return -999;
+    let score = 100;
+    if (!preservesCritical(source, out)) score -= 80;
+    for (const re of DFY_AKWARD) if (re.test(out)) score -= 18;
+    for (const [srcRe, targets] of DFY_GLOSSARY) {
+      const targetRe = targets[tl];
+      if (targetRe && srcRe.test(source)) score += targetRe.test(out) ? 6 : -8;
+    }
+    if (tl !== 'zh-CN' && tl !== 'zh' && /[\u4e00-\u9fff]/.test(out)) score -= 35;
+    if ((tl === 'zh-CN' || tl === 'zh' || tl === 'en') && /[\u0400-\u04ff]/.test(out)) score -= 35;
+    if (/[?？]/.test(source) !== /[?？]/.test(out)) score -= 5;
+    const ratio = out.length / Math.max(source.length, 1);
+    const src = detectSourceLang(source, sl);
+    const [lo, hi] = (src === 'zh-CN' || src === 'zh') && tl !== 'zh-CN' && tl !== 'zh'
+      ? [0.7, 4.2] : (tl === 'zh-CN' || tl === 'zh') ? [0.18, 1.4] : [0.45, 2.2];
+    if (ratio < lo || ratio > hi) score -= 15;
+    return score;
+  }
+
   async function viaGoogle(text, sl, tl) {
     const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl +
       '&tl=' + tl + '&dt=t&q=' + encodeURIComponent(text);
-    const data = JSON.parse(await fetchText(url, 3000));
+    let raw;
+    try { raw = await fetchText(url, 3000); }
+    catch (e) {
+      if (!/http (429|5\d\d)/.test(String(e && e.message))) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 800)); // 限流退避后只重试一次
+      raw = await fetchText(url, 3000);
+    }
+    const data = JSON.parse(raw);
     const out = data[0].map((s) => s[0]).join('').trim();
     if (!out) throw new Error('empty');
     return out;
@@ -2338,17 +2678,99 @@
     }
     return outs.join(' ');
   }
+
+  // Chrome 本机翻译：只用已下载的语言包，不擅自触发大模型/语言包下载。
+  const DFY_LOCAL_LANGS = new Set(['ar', 'de', 'en', 'es', 'fr', 'pt', 'ru', 'tr', 'uk', 'zh']);
+  const localTranslatorCache = new Map();
+  async function viaChromeTranslator(text, sl, tl) {
+    try {
+      const TranslatorApi = (typeof Translator !== 'undefined') ? Translator : null;
+      if (!TranslatorApi || !TranslatorApi.availability || !TranslatorApi.create) return null;
+      const src = detectSourceLang(text, sl).replace('zh-CN', 'zh');
+      const dst = String(tl).replace('zh-CN', 'zh');
+      if (src === dst || !DFY_LOCAL_LANGS.has(src) || !DFY_LOCAL_LANGS.has(dst)) return null;
+      const pair = src + '>' + dst;
+      let entry = localTranslatorCache.get(pair);
+      if (!entry || Date.now() - entry.at > 10 * 60 * 1000) {
+        entry = {
+          at: Date.now(),
+          promise: (async () => {
+            const options = { sourceLanguage: src, targetLanguage: dst };
+            if (await TranslatorApi.availability(options) !== 'available') return null;
+            return TranslatorApi.create(options);
+          })().catch(() => null),
+        };
+        localTranslatorCache.set(pair, entry);
+      }
+      const translator = await Promise.race([
+        entry.promise,
+        new Promise((resolve) => setTimeout(() => resolve(null), 600)),
+      ]);
+      if (!translator || !translator.translate) return null;
+      const out = await Promise.race([
+        translator.translate(text),
+        new Promise((resolve) => setTimeout(() => resolve(null), 1800)),
+      ]);
+      return out ? String(out).trim() : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function translateNatural(text, sl, tl) {
+    const original = String(text || '').trim();
+    const phrase = (sl === 'zh-CN' || sl === 'zh') &&
+      DFY_PHRASE_TRANSLATIONS[original] && DFY_PHRASE_TRANSLATIONS[original][tl];
+    if (phrase) return phrase;
+
+    const prepared = prepareSource(original, sl, tl);
+    const protectedPart = protectCritical(prepared, false);
+    const finish = (raw) => polishTranslation(
+      restoreCritical(raw, protectedPart.saved), original, sl, tl);
+
+    const googleJob = viaGoogle(protectedPart.text, sl, tl).then(finish);
+    const localJob = viaChromeTranslator(protectedPart.text, sl, tl)
+      .then((raw) => (raw ? finish(raw) : null)).catch(() => null);
+    let googleOut = null; let googleErr = null;
+    try { googleOut = await googleJob; } catch (e) { googleErr = e; }
+    const localOut = await localJob;
+
+    let out = googleOut;
+    if (localOut && (!out ||
+        scoreTranslation(localOut, original, sl, tl) >
+          scoreTranslation(out, original, sl, tl) + 4)) {
+      out = localOut;
+    }
+    if (!out) {
+      // Google 与本机都不可用时才走 MyMemory 备用，避免多发一份客户文字。
+      out = finish(await viaBackup(protectedPart.text, sl, tl));
+    }
+    if (!preservesCritical(original, out)) {
+      // 关键信息被引擎改掉/吞掉：全占位保护重译，宁可语序稍硬也不能错数字型号。
+      try {
+        const hard = protectCritical(prepared, true);
+        const retry = polishTranslation(
+          restoreCritical(await viaGoogle(hard.text, sl, tl), hard.saved),
+          original, sl, tl);
+        if (preservesCritical(original, retry) ||
+            scoreTranslation(retry, original, sl, tl) >
+              scoreTranslation(out, original, sl, tl)) {
+          out = retry;
+        }
+      } catch (e) { /* 保留已有译文，不因校验重试失败而整条失败 */ }
+    }
+    if (!out) throw googleErr || new Error('empty translation');
+    return normalizeZh(out);
+  }
+
   function translate(text, sl, tl) {
-    const key = sl + '>' + tl + ':' + hashOf(text);
+    const key = 'v53:' + sl + '>' + tl + ':' + hashOf(text);
     if (cache.has(key)) return Promise.resolve(cache.get(key));
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
-      let out;
-      try { out = await viaGoogle(text, sl, tl); }
-      catch (e) { out = await viaBackup(text, sl, tl); }
-      out = normalizeZh(out);
+      const out = await translateNatural(text, sl, tl);
       cache.set(key, out); persistCache();
       return out;
     })();
@@ -2360,7 +2782,7 @@
     });
     return job;
   }
-  const cachedZh = (text) => cache.get('auto>zh-CN:' + hashOf(text));
+  const cachedZh = (text) => cache.get('v53:auto>zh-CN:' + hashOf(text));
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -2447,41 +2869,54 @@
   const inQuote = (el) => !!(el.closest &&
     el.closest('[data-testid*="quoted" i],[data-testid*="quote" i],.quoted-mention'));
   function extractText(row) {
-    // 克隆行后剥掉一切译文块再抽正文：自家 .dfy-translation、语音块、工具栏，
-    // 以及别家扩展注入的以“译：/译文：”开头的节点。原文里混进译文是
-    // “越译越大/措辞一直变”的根源，必须在抽取层断掉。
+    // 只认 WhatsApp 消息正文节点（selectable-text / copyable-text），绝不全行
+    // 兜底抓文本：纯手机号被判 junk 后旧版会继续扫整行，把别家扩展注入的
+    // “ic-扩展-更多”等 UI 文案当正文翻译（杨总截图实证）。正文节点存在但
+    // 内容是号码/链接/数字时，它就是权威正文，直接返回给 skipText 跳过。
     const clone = row.cloneNode(true);
-    clone.querySelectorAll('.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers').forEach((n) => n.remove());
+    clone.querySelectorAll(
+      '.dfy-translation,.dfy-voice-wrap,#dfy-toolbar,#dfy-phrases,#dfy-pi,#dfy-customers,' +
+      'button,[role="button"],[role="menu"],[role="menuitem"],svg,[data-icon],' +
+      '[aria-hidden="true"],[data-testid*="action" i],[data-testid*="menu" i],' +
+      '[data-testid*="reaction" i],[data-testid*="status" i],[data-testid*="time" i],' +
+      '[class*="extension" i],[id*="extension" i],[class*="inject" i],[id*="inject" i]'
+    ).forEach((n) => n.remove());
     clone.querySelectorAll('div,span,p').forEach((n) => {
       const t = (n.textContent || '').trim();
       if (/^(译|译文)\s*[:：]/.test(t) && n.children.length === 0) n.remove();
     });
+
+    const pick = (candidates) => {
+      const clean = candidates.map(cleanText).filter(Boolean);
+      if (!clean.length) return null;
+      const translatable = clean.filter((t) => !isJunk(t) && hasTranslatableText(t));
+      // 多个正文节点时取最后一个：引用框已排除，正文在引用/链接预览之后。
+      return { text: translatable.length ? translatable[translatable.length - 1] : clean[clean.length - 1] };
+    };
+
+    const selectable = [...clone.querySelectorAll('span.selectable-text, .selectable-text')]
+      .filter((el) => !inQuote(el))
+      .map((el) => el.textContent);
+    if (selectable.length) return pick(selectable);
+
+    const copyableSpans = [...clone.querySelectorAll('.copyable-text span[dir]')]
+      .filter((el) => !inQuote(el))
+      .map((el) => el.textContent);
+    if (copyableSpans.length) return pick(copyableSpans);
+
+    // 最后兜底也只在 copyable-text 正文容器内找文本节点，不扫整行 UI。
     const candidates = [];
-    clone.querySelectorAll('span.selectable-text, .selectable-text').forEach((el) => {
-      if (!inQuote(el)) candidates.push(cleanText(el.textContent));
-    });
-    const goodSel = candidates.filter((t) => !isJunk(t));
-    if (goodSel.length > 1) return { text: goodSel[goodSel.length - 1] }; // 引用后正文
-    if (!goodSel.length) {
-      clone.querySelectorAll('.copyable-text span[dir], span[dir="ltr"], span[dir="rtl"], span[dir="auto"]').forEach((el) => {
-        if (el.closest('button') || inQuote(el)) return;
-        candidates.push(cleanText(el.textContent));
-      });
-    }
-    if (!candidates.some((t) => !isJunk(t))) {
-      const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+    clone.querySelectorAll('.copyable-text').forEach((box) => {
+      if (inQuote(box)) return;
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
         const p = node.parentElement;
         if (!p || p.closest('button,script,style') || inQuote(p)) continue;
-        const text = cleanText(node.textContent);
-        if (!isJunk(text)) candidates.push(text);
+        candidates.push(node.textContent);
       }
-    }
-    const good = candidates.filter((t) => !isJunk(t));
-    if (!good.length) return null;
-    good.sort((a, b) => b.length - a.length);
-    return { text: good[0] };
+    });
+    return pick(candidates);
   }
   function insertAnchor(row) {
     // 带引用回复时第一个 selectable-text 在引用框里，译文挂进去会被引用区截断/隐藏
@@ -2555,7 +2990,11 @@
       return;
     }
     const found = extractText(row);
-    if (!found) return;
+    if (!found) {
+      row.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
+      delete row.dataset.dfyDone;
+      return;
+    }
     const text = found.text;
     // 已带中文翻译、或以中文为主：不译（防俄文+中文翻译的自发消息被反复追加）
     if (/中文翻译\s*[:：]/.test(text) || isChinese(text) || skipText(text)) {
