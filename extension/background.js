@@ -1,4 +1,8 @@
-// WhatsApp 翻译助手 background service worker v5.3.0
+// WhatsApp 翻译助手 background service worker v5.4.0
+// v5.4.0：可选大模型翻译（Groq openai/gpt-oss-120b，reasoning_effort=low）。
+// Key 只由用户本人在扩展设置里粘贴、只存 chrome.storage.local，后台读取后
+// 直连 api.groq.com；分发包不带任何 Key。没填 Key 时 content 走免费链路，
+// 填了但超时/限流/错 Key 时后台返回失败，content 自动回退免费链路不空白。
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 // v4.5.0 免刷新更新：更新覆盖文件后 content 请求 dfy-reload，这里先记下
@@ -99,6 +103,66 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
+// ---------- v5.4.0 大模型翻译（Groq，可选） ----------
+const DFY_GROQ_MODEL = 'openai/gpt-oss-120b';
+const DFY_LANG_NAMES = {
+  ru: 'Russian', en: 'English', 'zh-CN': 'Simplified Chinese', zh: 'Simplified Chinese',
+  uk: 'Ukrainian', uz: 'Uzbek', kk: 'Kazakh', ky: 'Kyrgyz', tg: 'Tajik',
+  tr: 'Turkish', az: 'Azerbaijani', ar: 'Arabic', fa: 'Persian', ur: 'Urdu',
+  es: 'Spanish', pt: 'Portuguese', fr: 'French', de: 'German',
+};
+function dfyGroqSystemPrompt(tl) {
+  const target = DFY_LANG_NAMES[tl] || tl;
+  return 'You are a professional translator for WhatsApp business chats in the steel entrance door trade. ' +
+    'Translate the user message into ' + target + '. First understand the intended meaning, then rewrite it ' +
+    'the way a native speaker would naturally say it in a business chat — never word-for-word Chinese-style ' +
+    'translation. Keep numbers, prices, quantities, model numbers, sizes, lead times, phone numbers, links, ' +
+    'emails and payment terms exactly unchanged; do not add or drop conditions, promises or questions. ' +
+    'Door terms: entrance/security door, door frame, door leaf, lock, handle, hinges, steel sheet thickness, ' +
+    'wood-grain finish, wholesale/OEM, ex-factory price, FOB, deposit and balance. ' +
+    'Output ONLY the translation, no quotes, no explanation.';
+}
+async function dfyGroqTranslate(msg) {
+  let key = '';
+  try {
+    const got = await chrome.storage.local.get('dfyGroqKeyV1');
+    key = String((got && got.dfyGroqKeyV1) || '').trim();
+  } catch (e) { /* 读不到就当没填，走免费链路 */ }
+  if (!key) return { ok: false, status: 0, error: 'no-key' };
+  const text = String(msg.text || '').slice(0, 4000);
+  if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: DFY_GROQ_MODEL,
+        messages: [
+          { role: 'system', content: dfyGroqSystemPrompt(String(msg.tl || 'zh-CN')) },
+          { role: 'user', content: text },
+        ],
+        temperature: 0.2,
+        reasoning_effort: 'low',
+        include_reasoning: false,
+        max_completion_tokens: Math.min(1200, Math.max(512, text.length * 4)),
+      }),
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) return { ok: false, status: r.status, error: 'groq http ' + r.status };
+    const out = data && data.choices && data.choices[0] && data.choices[0].message &&
+      String(data.choices[0].message.content || '').trim();
+    if (!out) return { ok: false, status: r.status, error: 'groq empty' };
+    return { ok: true, status: r.status, text: out };
+  } catch (e) {
+    return { ok: false, status: 0, error: classify(e) };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 const MSG_ROUTES = {
   'dfy-helper-health': ['/health', 'GET', 3000],
   'dfy-update-check': ['/update/check', 'GET', 40000], // v5.2.2：助手多线路检查最长15秒+curl兜底，原15秒同限竞态会掐断响应
@@ -120,6 +184,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
       setTimeout(() => { try { chrome.runtime.reload(); } catch (e) { /* ignore */ } }, 150);
     })();
+    return true;
+  }
+  if (msg.type === 'dfy-groq-translate') {
+    dfyGroqTranslate(msg).then(sendResponse,
+      (e) => sendResponse({ ok: false, status: 0, error: classify(e) }));
     return true;
   }
   if (msg.type !== 'dfy-helper-transcribe' && !MSG_ROUTES[msg.type]) return;
