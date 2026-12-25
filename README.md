@@ -1,4 +1,12 @@
-# WhatsApp 翻译助手 v5.4.0（大肥鱼）
+# WhatsApp 翻译助手 v5.5.0（大肥鱼）
+
+## v5.5.0 大模型翻译双免费轮换（Groq + Gemini）
+
+- 轮换顺序：**Groq 优先 → Gemini 免费版 → 免费链路**。Groq 限流（免费约 100 次/天）/超时/5xx 时自动切 Gemini `gemini-3.5-flash-lite`（thinking 最低档 MINIMAL，求快）；两家都失败才回退 Google 免费链路，不空白。429 进冷却期（优先按 Retry-After，否则约 10 分钟），冷却中直接用另一家，不让每条都先撞限流；错 Key（401/403）会被标记、同一把不再反复重试，设置里能看到状态，换新 Key 自动清标记。
+- 开启方式：工具栏齿轮「设置」里两个输入框分别粘贴保存。① Groq：点链接去 console.groq.com/keys 复制/新建免费 Key。② Gemini：点链接去 AI Studio（aistudio.google.com/apikey），**用手机上同一个 Google 账号登录 → Create API key（免费版、不用绑卡）→ 复制粘贴**。两个 Key 都只存这台电脑的 chrome.storage.local，分发包不带任何 Key；不要把 Key 发到聊天里，也不要把填了 Key 的浏览器配置分享给别人。只填一家就只用那家，都不填走免费链路。
+- **App 账号 ≠ API**：手机上有 Gemini App/账号，不等于已有 API 额度，要在 AI Studio 单独领免费 API Key（同一 Google 账号即可）。ChatGPT/Grok 的 App 账号也不能直接当 API 用，API 通常另行付费，所以不接。
+- 隐私：填了哪家，文字就发给哪家大模型；**Gemini 免费版内容可能被 Google 用于改进产品**，介意就只填 Groq。Gemini Key 只放请求 header（x-goog-api-key），不进 URL。
+- 并发上限 2、每分钟最多 8 次大模型请求，超额走免费链路；相同文本走缓存；纯手机号/链接/邮箱仍不译；14 条预置话术仍用人工译文。保存 Key 后可见消息按新链路重译一次。
 
 ## v5.4.0 可选大模型翻译（Groq，填自己的 Key 才开启）
 
@@ -183,7 +191,7 @@
 语音音频只发到本机 127.0.0.1 转写，不出本机。
 
 ## 隐私
-文字翻译会把消息文字发给第三方翻译接口才能出译文：没填 Groq Key 时发 Google（失败时 MyMemory 备用），Chrome 本机语言包已下载时会在本机多出一个候选译文评分择优；填了自己的 Groq Key 后优先发给 Groq 大模型，失败才回退 Google/MyMemory。Groq Key 只存本机浏览器（chrome.storage.local），不随扩展分发。价格、号码等敏感内容介意的话不要用页面内翻译，贴给大肥鱼翻。
+文字翻译会把消息文字发给第三方翻译接口才能出译文：没填大模型 Key 时发 Google（失败时 MyMemory 备用），Chrome 本机语言包已下载时会在本机多出一个候选译文评分择优；填了自己的 Groq/Gemini Key 后优先发给 Groq 大模型，限流/超时自动切 Gemini 免费版，都失败才回退 Google/MyMemory。Gemini 免费版内容可能被 Google 用于改进产品。两个 Key 都只存本机浏览器（chrome.storage.local），不随扩展分发。价格、号码等敏感内容介意的话不要用页面内翻译，贴给大肥鱼翻。
 
 ## 限制（如实）
 - 翻译接口免费额度/限流时可能暂时失败，脚本会自动重试/换备用接口；输入框翻译失败时原文不动。

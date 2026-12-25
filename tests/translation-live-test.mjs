@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 
 const content = fs.readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8');
 const start = content.indexOf('  // ---------- v5.3.0 自然商务翻译 ----------');
-const endMarker = "  const cachedZh = (text) => cache.get('v53:auto>zh-CN:' + hashOf(text));";
-const end = content.indexOf(endMarker) + endMarker.length;
+const endMarker = '  // ---------- 消息行定位（多重兜底） ----------';
+const end = content.indexOf(endMarker);
 assert(start > 0 && end > start, 'translation block not found');
 const block = content.slice(start, end);
 
@@ -54,7 +54,7 @@ const startAt = Number(process.env.START_AT || 0);
 for (const [sl, tl, text] of cases.slice(startAt)) {
   let before = '(旧链路请求失败)';
   if (!process.env.ONLY_NEW) { try { before = await viaGoogle(text, sl, tl); } catch (e) { before += ' ' + e.message; } }
-  const after = await translateNatural(text, sl, tl);
+  const after = (await translateNatural(text, sl, tl)).text;
   const criticalOk = preservesCritical(text, after);
   console.log(`\n[${sl} -> ${tl}] ${text}\n  改前: ${before}\n  改后: ${after}\n  关键信息: ${criticalOk ? '完整' : '缺失!'}`);
   assert(criticalOk, `critical tokens lost: ${text} => ${after}`);

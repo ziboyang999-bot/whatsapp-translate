@@ -1,8 +1,8 @@
-// WhatsApp 翻译助手 background service worker v5.4.0
-// v5.4.0：可选大模型翻译（Groq openai/gpt-oss-120b，reasoning_effort=low）。
-// Key 只由用户本人在扩展设置里粘贴、只存 chrome.storage.local，后台读取后
-// 直连 api.groq.com；分发包不带任何 Key。没填 Key 时 content 走免费链路，
-// 填了但超时/限流/错 Key 时后台返回失败，content 自动回退免费链路不空白。
+// WhatsApp 翻译助手 background service worker v5.5.0
+// v5.5.0：可选大模型翻译双免费轮换——Groq openai/gpt-oss-120b 优先，
+// 限流/超时/5xx 自动切 Gemini 3.5 Flash-Lite 免费版，都失败回退免费链路。
+// 两个 Key 都只由用户本人在设置里粘贴、只存 chrome.storage.local，后台读取后
+// 直连官方 API；分发包不带任何 Key。ChatGPT/Grok App 账号不能当 API 用，不接。
 // 语音助手请求经这里转发：https 页面直连 http://127.0.0.1 会被 Chrome
 // 私有网络访问(PNA)/CORS 拦下；扩展 SW + host_permissions 可直连本机助手。
 // v4.5.0 免刷新更新：更新覆盖文件后 content 请求 dfy-reload，这里先记下
@@ -103,15 +103,21 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
-// ---------- v5.4.0 大模型翻译（Groq，可选） ----------
+// ---------- v5.5.0 大模型翻译（Groq + Gemini 双免费轮换，可选） ----------
+// 顺序：Groq 优先（实测快）→ Gemini 免费版 → content 回退 Google 免费链路。
+// 429 进冷却期（优先用 Retry-After，否则 10 分钟），冷却中直接用另一家，
+// 不让每条消息都先撞一次限流；401/403 标记错 Key（只存 Key 指纹哈希，
+// 不存 Key 本身到状态里），同一把错 Key 不再反复重试，换 Key 自动清标记。
 const DFY_GROQ_MODEL = 'openai/gpt-oss-120b';
+const DFY_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DFY_LLM_KEY_FIELDS = { groq: 'dfyGroqKeyV1', gemini: 'dfyGeminiKeyV1' };
 const DFY_LANG_NAMES = {
   ru: 'Russian', en: 'English', 'zh-CN': 'Simplified Chinese', zh: 'Simplified Chinese',
   uk: 'Ukrainian', uz: 'Uzbek', kk: 'Kazakh', ky: 'Kyrgyz', tg: 'Tajik',
   tr: 'Turkish', az: 'Azerbaijani', ar: 'Arabic', fa: 'Persian', ur: 'Urdu',
   es: 'Spanish', pt: 'Portuguese', fr: 'French', de: 'German',
 };
-function dfyGroqSystemPrompt(tl) {
+function dfyLlmSystemPrompt(tl) {
   const target = DFY_LANG_NAMES[tl] || tl;
   return 'You are a professional translator for WhatsApp business chats in the steel entrance door trade. ' +
     'Translate the user message into ' + target + '. First understand the intended meaning, then rewrite it ' +
@@ -122,17 +128,48 @@ function dfyGroqSystemPrompt(tl) {
     'wood-grain finish, wholesale/OEM, ex-factory price, FOB, deposit and balance. ' +
     'Output ONLY the translation, no quotes, no explanation.';
 }
-async function dfyGroqTranslate(msg) {
-  let key = '';
+const dfyGroqSystemPrompt = dfyLlmSystemPrompt; // 兼容旧测试/命名
+
+async function dfyKeyFingerprint(key) {
   try {
-    const got = await chrome.storage.local.get('dfyGroqKeyV1');
-    key = String((got && got.dfyGroqKeyV1) || '').trim();
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+    return [...new Uint8Array(buf)].slice(0, 8)
+      .map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return 'len' + key.length; }
+}
+async function dfyLoadLlmKeysAndState() {
+  let got = {};
+  try {
+    got = await chrome.storage.local.get(
+      ['dfyGroqKeyV1', 'dfyGeminiKeyV1', 'dfyLlmStateV1']) || {};
   } catch (e) { /* 读不到就当没填，走免费链路 */ }
-  if (!key) return { ok: false, status: 0, error: 'no-key' };
-  const text = String(msg.text || '').slice(0, 4000);
-  if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
+  const state = (got.dfyLlmStateV1 && typeof got.dfyLlmStateV1 === 'object')
+    ? got.dfyLlmStateV1 : {};
+  return {
+    keys: {
+      groq: String(got.dfyGroqKeyV1 || '').trim(),
+      gemini: String(got.dfyGeminiKeyV1 || '').trim(),
+    },
+    state,
+  };
+}
+async function dfySaveLlmState(state) {
+  try { await chrome.storage.local.set({ dfyLlmStateV1: state }); } catch (e) { /* ignore */ }
+}
+function dfyRetryAfterMs(r) {
+  try {
+    const v = r.headers && r.headers.get && r.headers.get('retry-after');
+    if (!v) return 0;
+    const sec = Number(v);
+    if (Number.isFinite(sec) && sec > 0) return Math.min(sec * 1000, 3600000);
+    const at = Date.parse(v);
+    if (Number.isFinite(at)) return Math.max(0, Math.min(at - Date.now(), 3600000));
+  } catch (e) { /* ignore */ }
+  return 0;
+}
+async function dfyGroqAttempt(key, text, tl, timeoutMs) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 2500);
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -141,7 +178,7 @@ async function dfyGroqTranslate(msg) {
       body: JSON.stringify({
         model: DFY_GROQ_MODEL,
         messages: [
-          { role: 'system', content: dfyGroqSystemPrompt(String(msg.tl || 'zh-CN')) },
+          { role: 'system', content: dfyLlmSystemPrompt(tl) },
           { role: 'user', content: text },
         ],
         temperature: 0.2,
@@ -151,17 +188,153 @@ async function dfyGroqTranslate(msg) {
       }),
     });
     const data = await r.json().catch(() => null);
-    if (!r.ok) return { ok: false, status: r.status, error: 'groq http ' + r.status };
+    if (!r.ok) {
+      return { ok: false, status: r.status, error: 'groq http ' + r.status, retryAfterMs: dfyRetryAfterMs(r) };
+    }
     const out = data && data.choices && data.choices[0] && data.choices[0].message &&
       String(data.choices[0].message.content || '').trim();
     if (!out) return { ok: false, status: r.status, error: 'groq empty' };
-    return { ok: true, status: r.status, text: out };
+    return { ok: true, status: r.status, text: out, provider: 'groq' };
   } catch (e) {
     return { ok: false, status: 0, error: classify(e) };
   } finally {
     clearTimeout(t);
   }
 }
+async function dfyGeminiAttempt(key, text, tl, timeoutMs) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    // Key 只放 x-goog-api-key header，绝不进 URL（官方要求，避免进日志/历史）
+    const r = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/' +
+        DFY_GEMINI_MODEL + ':generateContent', {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: dfyLlmSystemPrompt(tl) }] },
+          contents: [{ role: 'user', parts: [{ text }] }],
+          generationConfig: {
+            maxOutputTokens: Math.min(1200, Math.max(512, text.length * 4)),
+            // 3.5 Flash-Lite 支持 MINIMAL（默认也是最低档），翻译求快不求推理
+            thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false },
+          },
+        }),
+      });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) {
+      return { ok: false, status: r.status, error: 'gemini http ' + r.status, retryAfterMs: dfyRetryAfterMs(r) };
+    }
+    const parts = data && data.candidates && data.candidates[0] &&
+      data.candidates[0].content && data.candidates[0].content.parts;
+    const out = Array.isArray(parts)
+      ? parts.filter((part) => part && !part.thought && part.text)
+          .map((part) => String(part.text)).join('').trim()
+      : '';
+    if (!out) return { ok: false, status: r.status, error: 'gemini empty' };
+    return { ok: true, status: r.status, text: out, provider: 'gemini' };
+  } catch (e) {
+    return { ok: false, status: 0, error: classify(e) };
+  } finally {
+    clearTimeout(t);
+  }
+}
+const DFY_LLM_ATTEMPTS = { groq: dfyGroqAttempt, gemini: dfyGeminiAttempt };
+
+async function dfyLlmTranslate(msg) {
+  const text = String(msg.text || '').slice(0, 4000);
+  if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
+  const tl = String(msg.tl || 'zh-CN');
+  const { keys, state } = await dfyLoadLlmKeysAndState();
+  const order = ['groq', 'gemini'].filter((name) => keys[name]);
+  if (!order.length) return { ok: false, status: 0, error: 'no-key' };
+  const deadline = Date.now() + 4600;
+  let last = { ok: false, status: 0, error: 'llm unavailable' };
+  let stateDirty = false;
+  for (let i = 0; i < order.length; i++) {
+    const name = order[i];
+    const st = (state[name] && typeof state[name] === 'object') ? state[name] : {};
+    const fp = await dfyKeyFingerprint(keys[name]);
+    if (st.badKeyFingerprint && st.badKeyFingerprint === fp) {
+      last = { ok: false, status: st.lastStatus || 401, error: name + ' key invalid (cached)' };
+      continue; // 同一把错 Key 不再撞，直接试下一家
+    }
+    if (st.cooldownUntil && st.cooldownUntil > Date.now()) {
+      last = { ok: false, status: st.lastStatus || 429, error: name + ' cooldown' };
+      continue; // 限流冷却中直接用另一家，不拖慢
+    }
+    const remaining = deadline - Date.now();
+    if (remaining < 400) break;
+    const hasNext = order.slice(i + 1).some((n) => {
+      const s2 = state[n] || {};
+      return !(s2.cooldownUntil > Date.now());
+    });
+    const timeoutMs = Math.min(hasNext ? 2000 : 2500, remaining);
+    const r = await DFY_LLM_ATTEMPTS[name](keys[name], text, tl, timeoutMs);
+    if (r.ok) {
+      if (state[name]) { delete state[name]; stateDirty = true; }
+      if (stateDirty) await dfySaveLlmState(state);
+      return r;
+    }
+    last = r;
+    if (r.status === 401 || r.status === 403) {
+      state[name] = { badKeyFingerprint: fp, lastStatus: r.status, at: Date.now() };
+    } else if (r.status === 429) {
+      state[name] = {
+        cooldownUntil: Date.now() + (r.retryAfterMs || 10 * 60 * 1000),
+        lastStatus: 429, at: Date.now(),
+      };
+    } else {
+      // 超时/5xx/400/空响应：短冷却后下次再试，本次立刻切下一家
+      state[name] = { cooldownUntil: Date.now() + 60000, lastStatus: r.status || 0, at: Date.now() };
+    }
+    stateDirty = true;
+  }
+  if (stateDirty) await dfySaveLlmState(state);
+  return last;
+}
+// 兼容旧入口：单 Groq 调用（新链路走 dfyLlmTranslate 轮换）
+async function dfyGroqTranslate(msg) {
+  const { keys } = await dfyLoadLlmKeysAndState();
+  if (!keys.groq) return { ok: false, status: 0, error: 'no-key' };
+  const text = String(msg.text || '').slice(0, 4000);
+  if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
+  return dfyGroqAttempt(keys.groq, text, String(msg.tl || 'zh-CN'), 2500);
+}
+async function dfyLlmStatus() {
+  const { keys, state } = await dfyLoadLlmKeysAndState();
+  const out = { ok: true };
+  for (const name of ['groq', 'gemini']) {
+    const st = state[name] || {};
+    let badKey = false;
+    if (keys[name] && st.badKeyFingerprint) {
+      badKey = st.badKeyFingerprint === await dfyKeyFingerprint(keys[name]);
+    }
+    out[name] = {
+      enabled: !!keys[name],
+      badKey,
+      cooldownUntil: st.cooldownUntil || 0,
+      lastStatus: st.lastStatus || 0,
+    };
+  }
+  return out;
+}
+// 换/清 Key 时清掉该家的错 Key/冷却标记，新 Key 立刻能试
+try {
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(async (changes, area) => {
+      if (area !== 'local') return;
+      const changed = Object.keys(DFY_LLM_KEY_FIELDS)
+        .filter((name) => changes[DFY_LLM_KEY_FIELDS[name]]);
+      if (!changed.length) return;
+      const { state } = await dfyLoadLlmKeysAndState();
+      let dirty = false;
+      for (const name of changed) if (state[name]) { delete state[name]; dirty = true; }
+      if (dirty) await dfySaveLlmState(state);
+    });
+  }
+} catch (e) { /* ignore */ }
 
 const MSG_ROUTES = {
   'dfy-helper-health': ['/health', 'GET', 3000],
@@ -186,9 +359,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })();
     return true;
   }
-  if (msg.type === 'dfy-groq-translate') {
-    dfyGroqTranslate(msg).then(sendResponse,
+  if (msg.type === 'dfy-llm-translate' || msg.type === 'dfy-groq-translate') {
+    dfyLlmTranslate(msg).then(sendResponse,
       (e) => sendResponse({ ok: false, status: 0, error: classify(e) }));
+    return true;
+  }
+  if (msg.type === 'dfy-llm-status') {
+    dfyLlmStatus().then(sendResponse,
+      (e) => sendResponse({ ok: false, error: classify(e) }));
     return true;
   }
   if (msg.type !== 'dfy-helper-transcribe' && !MSG_ROUTES[msg.type]) return;

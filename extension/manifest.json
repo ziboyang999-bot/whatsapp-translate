@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "WhatsApp 翻译助手（大肥鱼）",
-  "version": "5.4.0",
-  "description": "外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（俄/英/乌兹别克/哈萨克/土耳其/阿拉伯等）；可选大模型翻译（设置里粘贴自己的Groq Key，只存本机，没填走免费链路）；常用话术库；自动PI生成；客户卡与跟进提醒（只存本机）；语音助手后台运行自动转写翻译；有新版一键自动更新且不用刷新WhatsApp",
+  "version": "5.5.0",
+  "description": "外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（俄/英/乌兹别克/哈萨克/土耳其/阿拉伯等）；可选大模型翻译双免费轮换（设置里粘贴自己的Groq/Gemini免费Key，只存本机，没填走免费链路）；常用话术库；自动PI生成；客户卡与跟进提醒（只存本机）；语音助手后台运行自动转写翻译；有新版一键自动更新且不用刷新WhatsApp",
   "permissions": [
     "storage",
     "scripting"
@@ -11,6 +11,7 @@
     "https://translate.googleapis.com/*",
     "https://api.mymemory.translated.net/*",
     "https://api.groq.com/*",
+    "https://generativelanguage.googleapis.com/*",
     "http://127.0.0.1:8765/*",
     "https://web.whatsapp.com/*"
   ],

@@ -1,10 +1,10 @@
-// WhatsApp 翻译助手 v5.4.0（大肥鱼）
-// v5.4.0：可选大模型翻译——设置齿轮里粘贴自己的 Groq Key（只存本机
-// chrome.storage.local，分发包不带 Key，不要把填了 Key 的浏览器配置分享给别人）
-// 后走 Groq openai/gpt-oss-120b（reasoning_effort=low，实测短句中位约0.9秒）；
-// 没填 Key 走 v5.3.0 免费链路；超时2.5秒/限流/错Key自动回退免费链路不空白；
-// 并发上限2、每分钟最多8次大模型请求（免费额度约10次/分钟），超了直接走免费
-// 链路不排队拖慢；关键信息校验不过也回退。预置话术仍用人工译文。
+// WhatsApp 翻译助手 v5.5.0（大肥鱼）
+// v5.5.0：大模型翻译双免费轮换——Groq（gpt-oss-120b，实测中位约0.9秒）优先，
+// 限流/超时自动切 Gemini 3.5 Flash-Lite 免费版，都失败回退免费链路不空白。
+// 两个 Key 都在设置齿轮里粘贴、只存本机 chrome.storage.local，分发包不带 Key；
+// Gemini 用同一 Google 账号在 AI Studio 领免费 Key（App 账号不等于 API 额度，
+// ChatGPT/Grok API 通常另付费不接）。429 进冷却不反复撞，错 Key 标记不重试；
+// 并发上限2、每分钟最多8次大模型请求，超了走免费链路；预置话术仍人工译文。
 // v5.3.0：文字翻译去中式直译——先把中文商务简称/省略句展开成完整原意再译，
 // 译后用门业术语表和当地商务说法润色；14条预置话术俄/英用人工自然译文；
 // 数字/价格/型号/尺寸/电话/链接做关键信息校验，丢失就占位保护重译；
@@ -126,7 +126,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.4.0';
+  const DFY_VERSION = '5.5.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -475,6 +475,7 @@
   }
   #dfy-toolbar .dfy-groq-btn:hover{ background:var(--dfy-hover); }
   #dfy-toolbar .dfy-groq-status{ margin-top:8px; color:var(--dfy-sub); font-size:11px; line-height:1.4; }
+  #dfy-toolbar .dfy-groq-status a{ color:var(--dfy-accent,#1faa59); text-decoration:underline; }
   #dfy-toolbar .dfy-min{ flex:none; margin-left:2px; }
   #dfy-toolbar .dfy-update-btn{
     flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
@@ -2729,15 +2730,20 @@
     }
   }
 
-  // ---------- v5.4.0 可选大模型翻译（Groq） ----------
+  // ---------- v5.5.0 可选大模型翻译（Groq + Gemini 双免费轮换） ----------
   // Key 由用户本人在设置里粘贴，只存 chrome.storage.local；content 只记
-  // 「有没有填」，真正的 Key 由后台 service worker 读取并直连 Groq，
-  // 不进页面、不进分发包。没填/超时/限流/错 Key 一律回退免费链路。
+  // 「有没有填」，真正的 Key 由后台 service worker 读取并直连官方 API，
+  // 不进页面、不进分发包。轮换/冷却/错 Key 标记都在后台；没填/都失败
+  // 一律回退免费链路。任一家填了就开启大模型，两家都填自动轮换。
   let dfyGroqEnabled = false;
-  let dfyGroqLoaded = false;
+  let dfyGeminiEnabled = false;
+  let dfyLlmEnabled = false;
+  let dfyLlmLoaded = false;
   function dfyRefreshTranslations() {
     // Key 刚填上/换掉：清掉免费链路旧译文与已插入气泡，按新链路重译可见消息
-    for (const k of [...cache.keys()]) if (k.startsWith('v54:free:')) cache.delete(k);
+    for (const k of [...cache.keys()]) {
+      if (k.startsWith('v55:free:') || k.startsWith('v54:free:')) cache.delete(k);
+    }
     persistCache();
     document.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
     document.querySelectorAll('[data-dfy-done]').forEach((n) => {
@@ -2745,40 +2751,52 @@
     });
     if (typeof scan === 'function') scan();
   }
-  function dfySetGroqEnabled(on, refresh) {
-    const changed = dfyGroqLoaded && dfyGroqEnabled !== on;
-    dfyGroqEnabled = !!on;
-    dfyGroqLoaded = true;
-    if (refresh && changed && dfyGroqEnabled) dfyRefreshTranslations();
+  function dfySetLlmEnabled(provider, on, refresh) {
+    if (provider === 'groq') dfyGroqEnabled = !!on;
+    if (provider === 'gemini') dfyGeminiEnabled = !!on;
+    const next = dfyGroqEnabled || dfyGeminiEnabled;
+    const changed = dfyLlmLoaded && dfyLlmEnabled !== next;
+    dfyLlmEnabled = next;
+    dfyLlmLoaded = true;
+    if (refresh && changed && dfyLlmEnabled) dfyRefreshTranslations();
   }
+  // 兼容旧命名（测试/旧调用）：等价于设置 Groq 一家
+  function dfySetGroqEnabled(on, refresh) { dfySetLlmEnabled('groq', on, refresh); }
   try {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get('dfyGroqKeyV1', (r) => {
-        const hadFree = [...cache.keys()].some((k) => k.startsWith('v54:free:'));
-        dfySetGroqEnabled(!!(r && String(r.dfyGroqKeyV1 || '').trim()), false);
+      chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
+        const hadFree = [...cache.keys()].some(
+          (k) => k.startsWith('v55:free:') || k.startsWith('v54:free:'));
+        dfySetLlmEnabled('groq', !!(r && String(r.dfyGroqKeyV1 || '').trim()), false);
+        dfySetLlmEnabled('gemini', !!(r && String(r.dfyGeminiKeyV1 || '').trim()), false);
         // 刚更新/刚打开页面时先按免费链路译了几条、Key 随后才读到：补刷一次
-        if (dfyGroqEnabled && hadFree) dfyRefreshTranslations();
+        if (dfyLlmEnabled && hadFree) dfyRefreshTranslations();
       });
       if (chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener((changes, area) => {
-          if (area !== 'local' || !changes.dfyGroqKeyV1) return;
-          dfySetGroqEnabled(!!String(changes.dfyGroqKeyV1.newValue || '').trim(), true);
+          if (area !== 'local') return;
+          if (changes.dfyGroqKeyV1) {
+            dfySetLlmEnabled('groq', !!String(changes.dfyGroqKeyV1.newValue || '').trim(), true);
+          }
+          if (changes.dfyGeminiKeyV1) {
+            dfySetLlmEnabled('gemini', !!String(changes.dfyGeminiKeyV1.newValue || '').trim(), true);
+          }
         });
       }
     }
   } catch (e) { /* 油猴版没有 chrome.storage，大模型翻译不可用，走免费链路 */ }
 
-  // 并发上限 2 + 每分钟最多 8 次启动（Groq 免费额度约 10 次/分钟）：
-  // 超额不排队等，直接回退免费链路，保证不拖慢、不空白。
-  let dfyGroqInFlight = 0;
-  const dfyGroqWaiters = [];
-  const dfyGroqStarts = [];
-  function dfyGroqAcquire() {
+  // 并发上限 2 + 每分钟最多 8 次启动（贴 Groq 免费约 10 次/分钟，Gemini 同受此限
+  // 避免一口气打爆免费额度）：超额不排队等，直接回退免费链路，不拖慢、不空白。
+  let dfyLlmInFlight = 0;
+  const dfyLlmWaiters = [];
+  const dfyLlmStarts = [];
+  function dfyLlmAcquire() {
     const now = Date.now();
-    while (dfyGroqStarts.length && now - dfyGroqStarts[0] > 60000) dfyGroqStarts.shift();
-    if (dfyGroqStarts.length >= 8) return Promise.resolve(false);
-    if (dfyGroqInFlight < 2) {
-      dfyGroqInFlight++; dfyGroqStarts.push(now);
+    while (dfyLlmStarts.length && now - dfyLlmStarts[0] > 60000) dfyLlmStarts.shift();
+    if (dfyLlmStarts.length >= 8) return Promise.resolve(false);
+    if (dfyLlmInFlight < 2) {
+      dfyLlmInFlight++; dfyLlmStarts.push(now);
       return Promise.resolve(true);
     }
     return new Promise((resolve) => {
@@ -2786,42 +2804,43 @@
       waiter.timer = setTimeout(() => {
         if (waiter.done) return;
         waiter.done = true;
-        const i = dfyGroqWaiters.indexOf(waiter);
-        if (i >= 0) dfyGroqWaiters.splice(i, 1);
+        const i = dfyLlmWaiters.indexOf(waiter);
+        if (i >= 0) dfyLlmWaiters.splice(i, 1);
         resolve(false); // 等太久就走免费链路
       }, 1200);
-      dfyGroqWaiters.push(waiter);
+      dfyLlmWaiters.push(waiter);
     });
   }
-  function dfyGroqRelease() {
-    dfyGroqInFlight = Math.max(0, dfyGroqInFlight - 1);
-    while (dfyGroqWaiters.length && dfyGroqInFlight < 2) {
-      const waiter = dfyGroqWaiters.shift();
+  function dfyLlmRelease() {
+    dfyLlmInFlight = Math.max(0, dfyLlmInFlight - 1);
+    while (dfyLlmWaiters.length && dfyLlmInFlight < 2) {
+      const waiter = dfyLlmWaiters.shift();
       if (waiter.done) continue;
       waiter.done = true;
       clearTimeout(waiter.timer);
       const now = Date.now();
-      while (dfyGroqStarts.length && now - dfyGroqStarts[0] > 60000) dfyGroqStarts.shift();
-      if (dfyGroqStarts.length >= 8) { waiter.resolve(false); continue; }
-      dfyGroqInFlight++; dfyGroqStarts.push(now);
+      while (dfyLlmStarts.length && now - dfyLlmStarts[0] > 60000) dfyLlmStarts.shift();
+      if (dfyLlmStarts.length >= 8) { waiter.resolve(false); continue; }
+      dfyLlmInFlight++; dfyLlmStarts.push(now);
       waiter.resolve(true);
     }
   }
-  async function viaGroq(text, sl, tl) {
-    if (!dfyGroqEnabled) return null;
+  async function viaLlm(text, sl, tl) {
+    if (!dfyLlmEnabled) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return null;
-    if (!await dfyGroqAcquire()) return null;
+    if (!await dfyLlmAcquire()) return null;
     try {
+      // 后台总预算约 4.6 秒（Groq 2 秒切 Gemini 2.5 秒），这里 5 秒兜底
       const r = await Promise.race([
-        chrome.runtime.sendMessage({ type: 'dfy-groq-translate', text, sl, tl }),
-        new Promise((resolve) => setTimeout(() => resolve(null), 2800)),
+        chrome.runtime.sendMessage({ type: 'dfy-llm-translate', text, sl, tl }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
       ]);
       if (!r || !r.ok || !r.text) return null;
       return String(r.text).trim() || null;
     } catch (e) {
       return null;
     } finally {
-      dfyGroqRelease();
+      dfyLlmRelease();
     }
   }
 
@@ -2833,8 +2852,8 @@
 
     // 大模型优先（填了 Key 才走）：自然度明显更好；关键信息校验不过就回退，
     // 宁可走免费链路也不能把价格/型号/尺寸译错。
-    if (dfyGroqEnabled) {
-      const raw = await viaGroq(original, sl, tl);
+    if (dfyLlmEnabled) {
+      const raw = await viaLlm(original, sl, tl);
       if (raw) {
         const out = normalizeZh(polishTranslation(raw, original, sl, tl));
         if (out && preservesCritical(original, out) &&
@@ -2887,15 +2906,15 @@
   function translate(text, sl, tl) {
     // 缓存按引擎分开：填了 Key 后不吃免费链路旧译文；大模型失败回退出的
     // 免费译文只存 free 档，下次仍会先试大模型，不被一次限流锁死。
-    const mode = dfyGroqEnabled ? 'llm' : 'free';
-    const key = 'v54:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
+    const mode = dfyLlmEnabled ? 'llm' : 'free';
+    const key = 'v55:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
     if (cache.has(key)) return Promise.resolve(cache.get(key));
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
       const r = await translateNatural(text, sl, tl);
-      const storeKey = 'v54:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
+      const storeKey = 'v55:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
       cache.set(storeKey, r.text); persistCache();
       return r.text;
     })();
@@ -2907,10 +2926,10 @@
     });
     return job;
   }
-  const cachedZh = (text) => (dfyGroqEnabled
-    ? cache.get('v54:llm:auto>zh-CN:' + hashOf(text))
-    : cache.get('v54:free:auto>zh-CN:' + hashOf(text)) ||
-      cache.get('v54:llm:auto>zh-CN:' + hashOf(text)));
+  const cachedZh = (text) => (dfyLlmEnabled
+    ? cache.get('v55:llm:auto>zh-CN:' + hashOf(text))
+    : cache.get('v55:free:auto>zh-CN:' + hashOf(text)) ||
+      cache.get('v55:llm:auto>zh-CN:' + hashOf(text)));
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -7120,68 +7139,124 @@
     const settingsHint = document.createElement('div');
     settingsHint.className = 'dfy-settings-hint';
     settingsHint.textContent = '往右更通透，折射更强；自动记住。';
-    // v5.4.0 大模型翻译：Key 只存本机 chrome.storage.local，不进分发包；
-    // 没填走免费链路。输入框不回显已存的 Key，只显示状态。
-    const groqCtl = document.createElement('div');
-    groqCtl.className = 'dfy-groq-ctl';
-    const groqLabel = document.createElement('span');
-    groqLabel.textContent = '大模型翻译（Groq）';
-    const groqRow = document.createElement('div');
-    groqRow.className = 'dfy-groq-row';
-    const groqInput = document.createElement('input');
-    groqInput.type = 'password';
-    groqInput.className = 'dfy-groq-input';
-    groqInput.placeholder = '粘贴自己的 Groq Key';
-    groqInput.autocomplete = 'off';
-    groqInput.spellcheck = false;
-    groqInput.setAttribute('aria-label', 'Groq Key');
-    const groqSave = document.createElement('button');
-    groqSave.type = 'button';
-    groqSave.className = 'dfy-groq-btn';
-    groqSave.textContent = '保存';
-    const groqClear = document.createElement('button');
-    groqClear.type = 'button';
-    groqClear.className = 'dfy-groq-btn';
-    groqClear.textContent = '清除';
-    groqRow.append(groqInput, groqSave, groqClear);
-    const groqStatus = document.createElement('div');
-    groqStatus.className = 'dfy-groq-status';
-    const paintGroqStatus = () => {
-      groqStatus.textContent = dfyGroqEnabled
-        ? '已开启：文字发 Groq 大模型翻译，超时/限流自动回退免费链路。Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。'
-        : '未开启：走免费翻译。粘贴 Key 保存后开启，文字会发给 Groq；Key 只存这台电脑浏览器里。';
-      groqClear.style.display = dfyGroqEnabled ? '' : 'none';
-    };
-    paintGroqStatus();
-    groqSave.onclick = () => {
-      const val = groqInput.value.trim();
-      if (!val) { showToast(bar, '先粘贴 Groq Key 再保存'); return; }
-      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
-        showToast(bar, '这个版本存不了 Key，请用 Chrome 扩展版');
-        return;
-      }
-      chrome.storage.local.set({ dfyGroqKeyV1: val }, () => {
-        groqInput.value = '';
-        dfySetGroqEnabled(true, true);
-        paintGroqStatus();
-        showToast(bar, '大模型翻译已开启，正在按新链路重译');
+    // v5.5.0 大模型翻译双免费轮换：两个 Key 都只存本机 chrome.storage.local，
+    // 不进分发包；没填走免费链路。输入框不回显已存的 Key，只显示状态。
+    // Gemini 用手机上同一个 Google 账号在 AI Studio 领免费 Key（App 账号
+    // 不等于 API 额度）；ChatGPT/Grok API 通常另付费，不接。
+    let dfyLlmStatusCache = null;
+    const paintLlmStatuses = () => {
+      document.querySelectorAll('[data-dfy-llm-status]').forEach((node) => {
+        const provider = node.dataset.dfyLlmStatus;
+        const enabled = provider === 'groq' ? dfyGroqEnabled : dfyGeminiEnabled;
+        const st = dfyLlmStatusCache && dfyLlmStatusCache[provider];
+        const clearBtn = node.parentElement &&
+          node.parentElement.querySelector('[data-dfy-llm-clear]');
+        if (clearBtn) clearBtn.style.display = enabled ? '' : 'none';
+        if (!enabled) {
+          node.textContent = provider === 'gemini'
+            ? '未开启。点上面链接，用手机上同一个 Google 账号登录 AI Studio → Create API key（免费版、不用绑卡）→ 复制粘贴到这里保存。免费版内容可能被 Google 用于改进产品；Key 只存这台电脑浏览器里，不要发聊天里。'
+            : '未开启。点上面链接在 Groq 控制台复制/新建免费 Key，粘贴保存。Key 只存这台电脑浏览器里，不要发聊天里。';
+        } else if (st && st.badKey) {
+          node.textContent = '⚠️ 这把 Key 好像无效（已被标记、不再重试），请检查后重新粘贴保存；期间自动用另一家/免费链路。';
+        } else if (st && st.cooldownUntil > Date.now()) {
+          const mins = Math.max(1, Math.ceil((st.cooldownUntil - Date.now()) / 60000));
+          node.textContent = '已开启，刚碰到限流/故障，冷却约 ' + mins +
+            ' 分钟，期间自动用另一家/免费链路。Key 只存这台电脑浏览器里。';
+        } else {
+          node.textContent = provider === 'gemini'
+            ? '已开启：Groq 限流/超时自动切 Gemini 免费版。免费版内容可能被 Google 用于改进产品；Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。'
+            : '已开启：优先 Groq 大模型翻译，限流/超时自动切 Gemini（填了的话）或免费链路。Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。';
+        }
       });
     };
-    groqClear.onclick = () => {
-      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
-      chrome.storage.local.remove('dfyGroqKeyV1', () => {
-        groqInput.value = '';
-        dfySetGroqEnabled(false, false);
-        paintGroqStatus();
-        showToast(bar, '已清除 Key，回到免费翻译');
-      });
+    const refreshLlmStatus = async () => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+          const r = await chrome.runtime.sendMessage({ type: 'dfy-llm-status' });
+          if (r && r.ok) dfyLlmStatusCache = r;
+        }
+      } catch (e) { /* 状态拿不到就按已填/未填显示 */ }
+      paintLlmStatuses();
     };
-    groqCtl.append(groqLabel, groqRow, groqStatus);
-    settingsPop.append(settingsHead, glassCtl, settingsHint, groqCtl);
+    const makeLlmKeyCtl = (provider, title, placeholder, linkText, linkUrl, storageField) => {
+      const ctl = document.createElement('div');
+      ctl.className = 'dfy-groq-ctl';
+      const label = document.createElement('span');
+      label.textContent = title;
+      const row = document.createElement('div');
+      row.className = 'dfy-groq-row';
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.className = 'dfy-groq-input';
+      input.placeholder = placeholder;
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.setAttribute('aria-label', title + ' Key');
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'dfy-groq-btn';
+      save.textContent = '保存';
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'dfy-groq-btn';
+      clear.dataset.dfyLlmClear = provider;
+      clear.textContent = '清除';
+      row.append(input, save, clear);
+      const status = document.createElement('div');
+      status.className = 'dfy-groq-status';
+      status.dataset.dfyLlmStatus = provider;
+      const linkLine = document.createElement('div');
+      linkLine.className = 'dfy-groq-status';
+      const link = document.createElement('a');
+      link.href = linkUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = linkText;
+      linkLine.append(link);
+      save.onclick = () => {
+        const val = input.value.trim();
+        if (!val) { showToast(bar, '先粘贴 Key 再保存'); return; }
+        if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
+          showToast(bar, '这个版本存不了 Key，请用 Chrome 扩展版');
+          return;
+        }
+        chrome.storage.local.set({ [storageField]: val }, () => {
+          input.value = '';
+          dfySetLlmEnabled(provider, true, true);
+          dfyLlmStatusCache = null;
+          paintLlmStatuses();
+          refreshLlmStatus();
+          showToast(bar, '大模型翻译已开启，正在按新链路重译');
+        });
+      };
+      clear.onclick = () => {
+        if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+        chrome.storage.local.remove(storageField, () => {
+          input.value = '';
+          dfySetLlmEnabled(provider, false, false);
+          dfyLlmStatusCache = null;
+          paintLlmStatuses();
+          showToast(bar, dfyLlmEnabled ? '已清除这一把 Key，另一家继续' : '已清除 Key，回到免费翻译');
+        });
+      };
+      ctl.append(label, linkLine, row, status);
+      return ctl;
+    };
+    const groqCtl = makeLlmKeyCtl(
+      'groq', '大模型翻译 ① Groq（优先，免费）', '粘贴自己的 Groq Key',
+      '打开 Groq 控制台领免费 Key ↗', 'https://console.groq.com/keys', 'dfyGroqKeyV1');
+    const geminiCtl = makeLlmKeyCtl(
+      'gemini', '大模型翻译 ② Gemini（轮换，免费）', '粘贴 Gemini API Key',
+      '打开 AI Studio 领免费 Key ↗', 'https://aistudio.google.com/apikey', 'dfyGeminiKeyV1');
+    const llmHint = document.createElement('div');
+    llmHint.className = 'dfy-groq-status';
+    llmHint.textContent = '两家都填自动轮换：Groq 先、限流切 Gemini、都失败走免费翻译。' +
+      'ChatGPT/Grok 的 App 账号不能直接当 API 用（通常另付费），所以不接；Gemini 用同一个 Google 账号领免费 Key 就行。';
+    settingsPop.append(settingsHead, glassCtl, settingsHint, groqCtl, geminiCtl, llmHint);
     const setSettingsOpen = (open) => {
       settingsWrap.classList.toggle('dfy-open', open);
       btnSettings.setAttribute('aria-expanded', String(open));
-      if (open) { refreshGlass(); paintGroqStatus(); }
+      if (open) { refreshGlass(); paintLlmStatuses(); refreshLlmStatus(); }
     };
     btnSettings.onclick = (ev) => {
       ev.stopPropagation();
