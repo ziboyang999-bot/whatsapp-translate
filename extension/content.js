@@ -1,4 +1,8 @@
-// WhatsApp 翻译助手 v5.5.1（大肥鱼）
+// WhatsApp 翻译助手 v5.6.0（大肥鱼）
+// v5.6.0：语音输入——工具栏麦克风按钮，点击开始/再点结束（按住说话松开结束），
+// 中文转文字填入输入框不自动发；优先已保存 Groq Key 走 Whisper 大模型
+// （whisper-large-v3-turbo，保留标点），无 Key/失败回退浏览器 Web Speech 识别，
+// 都失败明确提示且保留打字。识别后点「中文→译文」一键译所选外文填入。
 // v5.5.1：修 Key 保存状态看不清——保存后按钮变「已保存 ✓」并禁用、状态行和
 // 输入框占位显示尾号（只尾4位、绝不回显完整 Key），顶部汇总已保存几个（x/2），
 // 重开设置从本机存储读回状态，清除后变未保存；玻璃通透度滑杆去掉、固定最通透，
@@ -130,7 +134,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.5.1';
+  const DFY_VERSION = '5.6.0';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -301,6 +305,22 @@
   #dfy-toolbar .dfy-go:active{ transform:scale(.97); }
   #dfy-toolbar .dfy-go:disabled{ opacity:.45; cursor:default; transform:none; }
   #dfy-toolbar .dfy-go svg{ width:14px; height:14px; flex:none; }
+  #dfy-toolbar .dfy-mic-btn{
+    appearance:none; flex:none; display:inline-flex; align-items:center; gap:5px;
+    border:1px solid var(--dfy-line); background:transparent; color:var(--dfy-text);
+    padding:6px 11px; border-radius:999px; font-size:12px; font-weight:600;
+    cursor:pointer; white-space:nowrap; font-family:inherit; user-select:none; -webkit-user-select:none;
+    transition:background .18s ease, color .18s ease, transform .12s ease;
+  }
+  #dfy-toolbar .dfy-mic-btn:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-mic-btn:active{ transform:scale(.97); }
+  #dfy-toolbar .dfy-mic-btn svg{ width:13px; height:13px; flex:none; }
+  #dfy-toolbar .dfy-mic-btn .dfy-mic-dot{ width:7px; height:7px; border-radius:50%; flex:none; background:transparent; }
+  #dfy-toolbar .dfy-mic-btn.dfy-recording{ background:#c0392b; border-color:transparent; color:#fff; }
+  #dfy-toolbar .dfy-mic-btn.dfy-recording .dfy-mic-dot{ background:#fff; animation:dfy-mic-pulse 1s ease-in-out infinite; }
+  #dfy-toolbar .dfy-mic-btn:disabled{ opacity:.55; cursor:default; transform:none; }
+  @keyframes dfy-mic-pulse{ 0%,100%{ opacity:1; } 50%{ opacity:.25; } }
+  #dfy-toolbar.dfy-collapsed .dfy-mic-btn{ display:none; }
   #dfy-toolbar .dfy-min{
     appearance:none; flex:none; border:none; background:transparent; color:var(--dfy-sub);
     width:26px; height:26px; border-radius:999px; font-size:14px; line-height:1;
@@ -3951,6 +3971,164 @@
     }
     return composerText(el) === want;
   }
+
+  // ---------- 2b) 语音输入 v5.6.0：Groq Whisper 优先，浏览器识别回退 ----------
+  // 纯函数（测试覆盖）：错误文案、文本拼接、录音格式选择
+  function dfyVoiceErrorText(code) {
+    const map = {
+      'not-allowed': '麦克风权限被拒绝，请在地址栏左侧允许麦克风后重试；也可以继续打字',
+      'service-not-allowed': '浏览器不允许语音识别，请检查麦克风权限；也可以继续打字',
+      'audio-capture': '没找到麦克风，请检查设备后重试；也可以继续打字',
+      'no-speech': '没听清，请靠近麦克风再说一次；也可以继续打字',
+      'network': '语音识别网络失败，请检查网络/代理后重试；也可以继续打字',
+      'language-not-supported': '当前浏览器不支持中文语音识别；也可以继续打字',
+      'unsupported': '当前浏览器不支持语音输入，请用 Chrome；也可以继续打字',
+      'no-key': '还没保存 Groq Key，浏览器识别也不可用；请在设置里填 Key 或继续打字',
+      'too-short': '录音太短，请说完一句再松开；也可以继续打字',
+      'aborted': '语音输入已取消，可以继续打字',
+    };
+    return map[code] || ('语音识别失败（' + (code || '未知') + '），请重试或继续打字');
+  }
+  function dfyVoiceJoin(base, add) {
+    const b = String(base || '').trim(), a = String(add || '').trim();
+    if (!b) return a;
+    if (!a) return b;
+    return /[\s，。！？；：、,.!?;:]$/.test(b) ? b + a : b + '，' + a;
+  }
+  function dfyPickRecorderMime(isSupported) {
+    const cands = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', ''];
+    for (const m of cands) { if (!m || isSupported(m)) return m; }
+    return '';
+  }
+  const DFY_ICON_MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3.5"/></svg>';
+  let dfyVoiceState = null; // {mode:'groq'|'web', stop(), btn, label, base, startedAt}
+  function dfyVoicePaint(btn, label, state, text) {
+    btn.classList.toggle('dfy-recording', state === 'recording');
+    btn.disabled = state === 'busy';
+    btn.setAttribute('aria-pressed', String(state === 'recording'));
+    label.textContent = text;
+  }
+  async function dfyFillVoiceText(bar, base, text, via) {
+    const el = getComposer();
+    if (!el) { showToast(bar, '先打开一个聊天，识别文字：' + text, 8000); return false; }
+    const merged = dfyVoiceJoin(base, text);
+    if (await setComposerText(el, merged)) {
+      showToast(bar, '已填入中文（' + via + '），点「中文→译文」译成' + outLangName() + '，检查后点发送', 6000);
+      return true;
+    }
+    showToast(bar, '识别到「' + text + '」但没写进输入框，请重试或打字', 8000);
+    return false;
+  }
+  function dfyBlobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+      r.onerror = () => reject(new Error('read-failed'));
+      r.readAsDataURL(blob);
+    });
+  }
+  // 浏览器识别回退：无 Groq Key 或 Whisper 失败时用；失败明确提示、保留打字
+  function dfyStartWebSpeech(bar, btn, label, base, reason) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { showToast(bar, dfyVoiceErrorText(reason === 'no-key' ? 'no-key' : 'unsupported'), 7000); return false; }
+    let rec;
+    try { rec = new SR(); } catch (e) { showToast(bar, dfyVoiceErrorText('unsupported'), 7000); return false; }
+    rec.lang = 'zh-CN'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    let finalText = '', interim = '', ended = false;
+    const state = { mode: 'web', btn, label, base, startedAt: Date.now(),
+      stop: () => { try { rec.stop(); } catch (e) {} } };
+    dfyVoiceState = state;
+    dfyVoicePaint(btn, label, 'recording', '听写中…点停');
+    showToast(bar, '正在听写（浏览器识别），说完点麦克风结束', 5000);
+    rec.onresult = (ev) => {
+      interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const t = ev.results[i][0] && ev.results[i][0].transcript || '';
+        if (ev.results[i].isFinal) finalText += t; else interim += t;
+      }
+      label.textContent = interim ? ('…' + interim.slice(-10)) : '听写中…点停';
+    };
+    rec.onerror = (ev) => {
+      if (ended) return; ended = true;
+      if (dfyVoiceState === state) dfyVoiceState = null;
+      dfyVoicePaint(btn, label, 'idle', '语音');
+      if (!finalText.trim()) showToast(bar, dfyVoiceErrorText(ev && ev.error), 7000);
+      else dfyFillVoiceText(bar, base, finalText, '浏览器识别');
+    };
+    rec.onend = () => {
+      if (ended) return; ended = true;
+      if (dfyVoiceState === state) dfyVoiceState = null;
+      dfyVoicePaint(btn, label, 'idle', '语音');
+      const text = (finalText || interim).trim();
+      if (text) dfyFillVoiceText(bar, base, text, '浏览器识别');
+      else showToast(bar, dfyVoiceErrorText('no-speech'), 6000);
+    };
+    try { rec.start(); } catch (e) {
+      dfyVoiceState = null; dfyVoicePaint(btn, label, 'idle', '语音');
+      showToast(bar, dfyVoiceErrorText('unsupported'), 7000); return false;
+    }
+    return true;
+  }
+  // Groq Whisper 主路：录音 -> background 用本机已存 Key 转写（Key 不进 content）
+  async function dfyStartGroqVoice(bar, btn, label, base) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      return dfyStartWebSpeech(bar, btn, label, base, 'unsupported');
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      const name = e && e.name || '';
+      showToast(bar, dfyVoiceErrorText(name === 'NotFoundError' ? 'audio-capture' : 'not-allowed'), 7000);
+      return false;
+    }
+    const mime = dfyPickRecorderMime((m) => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } });
+    let recorder;
+    try { recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+    catch (e) { stream.getTracks().forEach((t) => t.stop()); return dfyStartWebSpeech(bar, btn, label, base, 'unsupported'); }
+    const chunks = [];
+    recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    const state = { mode: 'groq', btn, label, base, startedAt: Date.now(),
+      stop: () => { try { if (recorder.state !== 'inactive') recorder.stop(); } catch (e) {} } };
+    dfyVoiceState = state;
+    dfyVoicePaint(btn, label, 'recording', '录音中…点停');
+    showToast(bar, '正在录音（Groq Whisper 大模型转写），说完点麦克风结束', 5000);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      if (dfyVoiceState === state) dfyVoiceState = null;
+      const durMs = Date.now() - state.startedAt;
+      const blob = new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+      if (durMs < 500 || blob.size < 1200) {
+        dfyVoicePaint(btn, label, 'idle', '语音');
+        showToast(bar, dfyVoiceErrorText('too-short'), 6000); return;
+      }
+      dfyVoicePaint(btn, label, 'busy', '转写中…');
+      try {
+        if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) throw new Error('no-key');
+        const audioBase64 = await dfyBlobToBase64(blob);
+        const r = await chrome.runtime.sendMessage({
+          type: 'dfy-groq-transcribe', audioBase64,
+          contentType: blob.type || 'audio/webm',
+        });
+        dfyVoicePaint(btn, label, 'idle', '语音');
+        if (r && r.ok && r.text) { await dfyFillVoiceText(bar, base, r.text, 'Groq Whisper'); return; }
+        const why = (r && r.error) || 'whisper-failed';
+        showToast(bar, why === 'no-key' ? '还没保存 Groq Key，改用浏览器识别，请再说一次'
+          : 'Groq 转写失败（' + why + '），改用浏览器识别，请再说一次', 7000);
+        dfyStartWebSpeech(bar, btn, label, base, why);
+      } catch (e) {
+        dfyVoicePaint(btn, label, 'idle', '语音');
+        showToast(bar, 'Groq 转写失败，改用浏览器识别，请再说一次', 7000);
+        dfyStartWebSpeech(bar, btn, label, base, 'whisper-failed');
+      }
+    };
+    try { recorder.start(250); } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      dfyVoiceState = null; dfyVoicePaint(btn, label, 'idle', '语音');
+      return dfyStartWebSpeech(bar, btn, label, base, 'unsupported');
+    }
+    return true;
+  }
   let toastTimer = null;
   function showToast(bar, msg, ms) {
     let toast = document.getElementById('dfy-toast');
@@ -7126,6 +7304,41 @@
     const goLabel = document.createElement('span');
     goLabel.textContent = '中文→译文';
     btnGo.appendChild(goLabel);
+    const btnMic = document.createElement('button');
+    btnMic.type = 'button';
+    btnMic.className = 'dfy-mic-btn';
+    btnMic.title = '语音输入：点击开始说话、再点结束（或按住说话松开结束）。优先用已保存 Groq Key 的 Whisper 大模型转写中文填入，不自动发送；无 Key/失败回退浏览器识别（Chrome 语音服务）。识别后点「中文→译文」译外文';
+    btnMic.setAttribute('aria-label', '语音输入');
+    btnMic.setAttribute('aria-pressed', 'false');
+    btnMic.innerHTML = DFY_ICON_MIC + '<span class="dfy-mic-dot"></span>';
+    const micLabel = document.createElement('span');
+    micLabel.textContent = '语音';
+    btnMic.appendChild(micLabel);
+    let micDownAt = 0, micHoldTimer = null;
+    const micToggle = () => {
+      if (dfyVoiceState) { dfyVoiceState.stop(); return; }
+      const el = getComposer();
+      if (!el) { showToast(bar, '先打开一个聊天'); return; }
+      dfyStartGroqVoice(bar, btnMic, micLabel, composerText(el));
+    };
+    btnMic.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      micDownAt = Date.now();
+      if (!dfyVoiceState) micToggle();
+      else micHoldTimer = null; // 已在录：等 pointerup 判断是点击停还是误触
+    });
+    btnMic.addEventListener('pointerup', (ev) => {
+      ev.preventDefault();
+      const held = Date.now() - micDownAt;
+      // 按住说话（>600ms）松开结束；快速点击是开关式：刚启动的这次点击不结束，
+      // 录音中快速点击则结束（启动时刻距今>600ms 才算第二次点击）
+      if (dfyVoiceState && held > 600 && Date.now() - dfyVoiceState.startedAt > 600) dfyVoiceState.stop();
+      else if (dfyVoiceState && held <= 600 && Date.now() - dfyVoiceState.startedAt > 900) dfyVoiceState.stop();
+    });
+    btnMic.addEventListener('pointercancel', () => {
+      if (dfyVoiceState && Date.now() - dfyVoiceState.startedAt > 600) dfyVoiceState.stop();
+    });
+    dfyOnDispose(() => { if (dfyVoiceState) { try { dfyVoiceState.stop(); } catch (e) {} dfyVoiceState = null; } });
     const btnPhrase = document.createElement('button');
     btnPhrase.type = 'button';
     btnPhrase.className = 'dfy-phrase-btn';
@@ -7380,7 +7593,10 @@
     llmHint.className = 'dfy-groq-status';
     llmHint.textContent = '两家都填自动轮换：Groq 先、限流切 Gemini、都失败走免费翻译。' +
       'ChatGPT/Grok 的 App 账号不能直接当 API 用（通常另付费），所以不接；Gemini 用同一个 Google 账号领免费 Key 就行。';
-    settingsPop.append(settingsHead, llmSummary, groqCtl, geminiCtl, llmHint);
+    const voiceHint = document.createElement('div');
+    voiceHint.className = 'dfy-groq-status';
+    voiceHint.textContent = '语音输入：工具栏「语音」按钮说中文填入输入框。已保存 Groq Key 时用 Whisper 大模型转写（音频发给 Groq、更准带标点）；没填/失败回退浏览器识别（音频走 Chrome 语音服务）。都不自动发送，识别后点「中文→译文」译外文。';
+    settingsPop.append(settingsHead, llmSummary, groqCtl, geminiCtl, llmHint, voiceHint);
     const setSettingsOpen = (open) => {
       settingsWrap.classList.toggle('dfy-open', open);
       btnSettings.setAttribute('aria-expanded', String(open));
@@ -7440,7 +7656,7 @@
       btnGo.disabled = false; goLabel.textContent = '中文→译文';
     };
     const dfyDivider = () => { const d = document.createElement('span'); d.className = 'dfy-divider'; d.setAttribute('aria-hidden', 'true'); return d; };
-    bar.append(langWrap, btnGo, dfyDivider(), btnPhrase, btnPi, btnCust, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
+    bar.append(langWrap, btnGo, btnMic, dfyDivider(), btnPhrase, btnPi, btnCust, dfyDivider(), btnAuto, btnMine, dfyDivider(), btnUpdate, settingsWrap, btnMin);
     applyGlassTransparency(glassTransparency());
     attachLens(bar);
     /* v4.9.3 固定环境光已撤：不再采样环境色，只留光随指动+涟漪 */

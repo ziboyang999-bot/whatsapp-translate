@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 background service worker v5.5.1
+// WhatsApp 翻译助手 background service worker v5.6.0
+// v5.6.0：语音输入 Groq Whisper 转写——content 录音发来，后台用本机已存
+// Groq Key 调 whisper-large-v3-turbo（中文、保留标点），Key 不进 content/分发包；
+// 无 Key/失败回 {ok:false}，content 回退浏览器 Web Speech 识别。
 // v5.5.0：可选大模型翻译双免费轮换——Groq openai/gpt-oss-120b 优先，
 // 限流/超时/5xx 自动切 Gemini 3.5 Flash-Lite 免费版，都失败回退免费链路。
 // 两个 Key 都只由用户本人在设置里粘贴、只存 chrome.storage.local，后台读取后
@@ -336,6 +339,47 @@ try {
   }
 } catch (e) { /* ignore */ }
 
+
+// ---------- v5.6.0 语音输入：Groq Whisper 大模型转写 ----------
+const DFY_WHISPER_MODEL = 'whisper-large-v3-turbo';
+async function dfyGroqTranscribe(msg) {
+  const { keys } = await dfyLoadLlmKeysAndState();
+  if (!keys.groq) return { ok: false, status: 0, error: 'no-key' };
+  let bin;
+  try {
+    const raw = atob(String(msg.audioBase64 || ''));
+    bin = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  } catch (e) { return { ok: false, status: 0, error: 'audio-decode-failed' }; }
+  if (bin.length < 1200) return { ok: false, status: 0, error: 'too-short' };
+  if (bin.length > 25 * 1024 * 1024) return { ok: false, status: 0, error: 'audio-too-large' };
+  const type = String(msg.contentType || 'audio/webm').split(';')[0];
+  const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+  const form = new FormData();
+  form.append('file', new Blob([bin], { type }), 'voice.' + ext);
+  form.append('model', DFY_WHISPER_MODEL);
+  form.append('language', 'zh');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  form.append('prompt', '以下是简体中文商务对话，请保留标点符号。钢质入户门、防盗门、门框、锁具、把手、铰链、钢板厚度、木纹饰面、批发、OEM、出厂价、定金、尾款、交期、目录、型号、尺寸、数量、美元、哈萨克斯坦、乌兹别克斯坦、阿拉木图、塔什干。');
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST', signal: ctl.signal,
+      headers: { Authorization: 'Bearer ' + keys.groq },
+      body: form,
+    });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) return { ok: false, status: r.status, error: 'groq-whisper http ' + r.status };
+    const text = String((data && data.text) || '').trim();
+    if (!text) return { ok: false, status: r.status, error: 'groq-whisper empty' };
+    return { ok: true, status: r.status, text, provider: 'groq-whisper', model: DFY_WHISPER_MODEL };
+  } catch (e) {
+    return { ok: false, status: 0, error: classify(e) };
+  } finally { clearTimeout(t); }
+}
+
 const MSG_ROUTES = {
   'dfy-helper-health': ['/health', 'GET', 3000],
   'dfy-update-check': ['/update/check', 'GET', 40000], // v5.2.2：助手多线路检查最长15秒+curl兜底，原15秒同限竞态会掐断响应
@@ -361,6 +405,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'dfy-llm-translate' || msg.type === 'dfy-groq-translate') {
     dfyLlmTranslate(msg).then(sendResponse,
+      (e) => sendResponse({ ok: false, status: 0, error: classify(e) }));
+    return true;
+  }
+  if (msg.type === 'dfy-groq-transcribe') {
+    dfyGroqTranscribe(msg).then(sendResponse,
       (e) => sendResponse({ ok: false, status: 0, error: classify(e) }));
     return true;
   }
