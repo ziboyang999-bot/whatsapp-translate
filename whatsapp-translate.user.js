@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.5.0
+// @version      5.5.1
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新（大模型翻译需Chrome扩展版填自己的Groq/Gemini免费Key，油猴版走免费链路）
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,11 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.5.0（大肥鱼）
+// WhatsApp 翻译助手 v5.5.1（大肥鱼）
+// v5.5.1：修 Key 保存状态看不清——保存后按钮变「已保存 ✓」并禁用、状态行和
+// 输入框占位显示尾号（只尾4位、绝不回显完整 Key），顶部汇总已保存几个（x/2），
+// 重开设置从本机存储读回状态，清除后变未保存；玻璃通透度滑杆去掉、固定最通透，
+// 玻璃厚度加强（双层斜面高光/侧壁折射/底部透光/层叠投影，像厚玻璃板）。
 // v5.5.0：大模型翻译双免费轮换——Groq（gpt-oss-120b，实测中位约0.9秒）优先，
 // 限流/超时自动切 Gemini 3.5 Flash-Lite 免费版，都失败回退免费链路不空白。
 // 两个 Key 都在设置齿轮里粘贴、只存本机 chrome.storage.local，分发包不带 Key；
@@ -137,7 +141,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.5.0';
+  const DFY_VERSION = '5.5.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -466,8 +470,6 @@
     background:rgba(127,127,127,.18); color:var(--dfy-text); font-size:11px; font-weight:600;
     font-variant-numeric:tabular-nums;
   }
-  #dfy-toolbar .dfy-glass-ctl{ display:block; color:var(--dfy-text); font-size:12px; }
-  #dfy-toolbar .dfy-glass-ctl > span{ display:block; margin-bottom:8px; font-weight:500; }
   #dfy-toolbar .dfy-settings-hint{ margin-top:8px; color:var(--dfy-sub); font-size:11px; line-height:1.35; }
   #dfy-toolbar .dfy-groq-ctl{ margin-top:14px; padding-top:12px; border-top:1px solid var(--dfy-line); color:var(--dfy-text); font-size:12px; }
   #dfy-toolbar .dfy-groq-ctl > span{ display:block; margin-bottom:8px; font-weight:500; }
@@ -485,6 +487,8 @@
     font-family:inherit; font-size:12px; font-weight:600; cursor:pointer;
   }
   #dfy-toolbar .dfy-groq-btn:hover{ background:var(--dfy-hover); }
+  #dfy-toolbar .dfy-groq-btn:disabled{ opacity:.55; cursor:default; }
+  #dfy-toolbar .dfy-groq-btn:disabled:hover{ background:rgba(255,255,255,.10); }
   #dfy-toolbar .dfy-groq-status{ margin-top:8px; color:var(--dfy-sub); font-size:11px; line-height:1.4; }
   #dfy-toolbar .dfy-groq-status a{ color:var(--dfy-accent,#1faa59); text-decoration:underline; }
   #dfy-toolbar .dfy-min{ flex:none; margin-left:2px; }
@@ -502,25 +506,6 @@
   @media (max-width:900px){
     }
   #dfy-toolbar.dfy-collapsed .dfy-settings-wrap,#dfy-toolbar.dfy-collapsed .dfy-update-btn{ display:none; }
-  #dfy-toolbar .dfy-glass-ctl input[type="range"]{
-    -webkit-appearance:none; appearance:none; width:100%; height:5px; border-radius:999px;
-    background:linear-gradient(90deg, rgba(127,127,127,.55), rgba(255,255,255,.85)); box-shadow:inset 0 1px 3px rgba(0,0,0,.35), inset 0 -1px 0 rgba(255,255,255,.25);
-    outline:none; cursor:pointer; margin:0; box-sizing:border-box;
-  }
-  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb{
-    -webkit-appearance:none; appearance:none; width:16px; height:16px; border-radius:50%;
-    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
-    border:1px solid rgba(127,127,127,.45);
-    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(255,255,255,.45);
-    transition:transform .25s cubic-bezier(.34,1.56,.64,1);
-  }
-  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-webkit-slider-thumb:hover{ transform:scale(1.08); }
-  #dfy-toolbar .dfy-glass-ctl input[type="range"]::-moz-range-thumb{
-    width:16px; height:16px; border-radius:50%;
-    background:radial-gradient(circle at 35% 30%, rgba(255,255,255,.95), rgba(210,218,232,.85) 60%, rgba(160,172,195,.9));
-    border:1px solid rgba(127,127,127,.45);
-    box-shadow:0 2px 8px rgba(0,0,0,.25), 0 0 10px rgba(255,255,255,.45);
-  }
   /* ---------- toast ---------- */
   #dfy-toast{
     position:fixed; z-index:10000; max-width:min(92vw,420px); box-sizing:border-box;
@@ -2156,6 +2141,112 @@
       0 18px 44px rgba(30,45,75,.20),
       0 42px 80px -24px rgba(30,45,75,.28) !important;
   }
+  /* ===== v5.5.1 玻璃厚度再加强：像厚玻璃板——双层斜面高光（顶边亮线+
+     次层柔光）、左右侧壁内折射、底部透光边+内沉影、层叠外投影；
+     通透度固定最满，无彩虹纹、无白边、无塑料/灰蒙，面板实底可读不变 ===== */
+  #dfy-toolbar{
+    border:1px solid rgba(255,255,255,.17) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.58),
+      inset 0 2px 3px rgba(255,255,255,.24),
+      inset 0 6px 10px -6px rgba(255,255,255,.34),
+      inset 0 16px 24px -16px rgba(255,255,255,.46),
+      inset 2px 0 5px -2px rgba(255,255,255,.26),
+      inset -2px 0 5px -2px rgba(168,198,235,.24),
+      inset 10px 0 18px -14px rgba(255,255,255,.20),
+      inset -10px 0 18px -14px rgba(150,185,228,.20),
+      inset 0 -1px 0 rgba(190,215,245,.34),
+      inset 0 -3px 6px -2px rgba(165,198,238,.30),
+      inset 0 -10px 18px -10px rgba(0,0,0,.34),
+      inset 0 -18px 26px -16px rgba(150,188,232,.30),
+      0 1px 2px rgba(0,0,0,.26),
+      0 4px 10px rgba(0,0,0,.24),
+      0 12px 28px rgba(0,0,0,.30),
+      0 28px 56px -14px rgba(0,0,0,.42),
+      0 48px 84px -30px rgba(0,0,0,.46) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"]{
+    border:1px solid rgba(255,255,255,.55) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 2px 3px rgba(255,255,255,.62),
+      inset 0 6px 10px -6px rgba(255,255,255,.70),
+      inset 0 16px 24px -16px rgba(255,255,255,.85),
+      inset 2px 0 5px -2px rgba(255,255,255,.75),
+      inset -2px 0 5px -2px rgba(110,145,190,.30),
+      inset 10px 0 18px -14px rgba(255,255,255,.55),
+      inset -10px 0 18px -14px rgba(120,160,210,.26),
+      inset 0 -1px 0 rgba(120,160,210,.38),
+      inset 0 -3px 6px -2px rgba(130,170,225,.34),
+      inset 0 -10px 18px -10px rgba(35,50,80,.18),
+      inset 0 -18px 26px -16px rgba(120,165,225,.36),
+      0 0 0 1px rgba(30,45,75,.08),
+      0 1px 2px rgba(30,45,75,.16),
+      0 4px 10px rgba(30,45,75,.16),
+      0 12px 28px rgba(30,45,75,.20),
+      0 28px 56px -14px rgba(30,45,75,.28),
+      0 48px 84px -30px rgba(30,45,75,.32) !important;
+  }
+  #dfy-toolbar .dfy-settings-pop,#dfy-toolbar .dfy-lang-menu{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.52),
+      inset 0 2px 4px rgba(255,255,255,.20),
+      inset 0 18px 28px -20px rgba(255,255,255,.40),
+      inset 2px 0 6px -3px rgba(255,255,255,.22),
+      inset -2px 0 6px -3px rgba(168,198,235,.20),
+      inset 0 -1px 0 rgba(190,215,245,.30),
+      inset 0 -4px 9px -3px rgba(165,198,238,.26),
+      inset 0 -20px 32px -20px rgba(0,0,0,.36),
+      0 2px 6px rgba(0,0,0,.28),
+      0 14px 36px rgba(0,0,0,.36),
+      0 34px 72px -20px rgba(0,0,0,.48) !important;
+  }
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-settings-pop,
+  #dfy-toolbar[data-dfy-theme="light"] .dfy-lang-menu{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 2px 4px rgba(255,255,255,.55),
+      inset 0 18px 28px -20px rgba(255,255,255,.85),
+      inset 2px 0 6px -3px rgba(255,255,255,.65),
+      inset -2px 0 6px -3px rgba(110,145,190,.24),
+      inset 0 -1px 0 rgba(120,160,210,.34),
+      inset 0 -4px 9px -3px rgba(130,170,225,.30),
+      inset 0 -20px 32px -20px rgba(35,50,80,.22),
+      0 0 0 1px rgba(30,45,75,.08),
+      0 2px 6px rgba(30,45,75,.14),
+      0 14px 36px rgba(30,45,75,.22),
+      0 34px 72px -20px rgba(30,45,75,.32) !important;
+  }
+  #dfy-phrases,#dfy-pi,#dfy-customers{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.42),
+      inset 0 2px 4px rgba(255,255,255,.16),
+      inset 0 18px 28px -20px rgba(255,255,255,.38),
+      inset 2px 0 6px -3px rgba(255,255,255,.18),
+      inset -2px 0 6px -3px rgba(168,198,235,.16),
+      inset 0 -1px 0 rgba(190,215,245,.26),
+      inset 0 -4px 9px -3px rgba(165,198,238,.22),
+      inset 0 -22px 34px -20px rgba(0,0,0,.48),
+      0 2px 6px rgba(0,0,0,.30),
+      0 18px 48px rgba(0,0,0,.42),
+      0 48px 92px -28px rgba(0,0,0,.52) !important;
+  }
+  #dfy-phrases[data-dfy-theme="light"],#dfy-pi[data-dfy-theme="light"],
+  #dfy-customers[data-dfy-theme="light"]{
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.98),
+      inset 0 2px 4px rgba(255,255,255,.50),
+      inset 0 18px 28px -20px rgba(255,255,255,.85),
+      inset 2px 0 6px -3px rgba(255,255,255,.60),
+      inset -2px 0 6px -3px rgba(110,145,190,.20),
+      inset 0 -1px 0 rgba(120,160,210,.30),
+      inset 0 -4px 9px -3px rgba(130,170,225,.26),
+      inset 0 -22px 34px -20px rgba(35,50,80,.26),
+      0 0 0 1px rgba(30,45,75,.08),
+      0 2px 6px rgba(30,45,75,.14),
+      0 18px 48px rgba(30,45,75,.24),
+      0 48px 92px -28px rgba(30,45,75,.34) !important;
+  }
   /* ---------- v5.2 客户卡面板（实色高对比，风格同话术/PI） ---------- */
   #dfy-customers{
     --dfy-p-text:#f5f5f7; --dfy-p-sub:#a8a8ae;
@@ -2748,6 +2839,15 @@
   // 一律回退免费链路。任一家填了就开启大模型，两家都填自动轮换。
   let dfyGroqEnabled = false;
   let dfyGeminiEnabled = false;
+  // v5.5.1：只记尾4位给设置面板显示「已保存 ✓（尾号xxxx）」，绝不回显完整 Key
+  const dfyKeyTails = { groq: '', gemini: '' };
+  function dfyKeyTailOf(v) { const t = String(v || '').trim(); return t ? t.slice(-4) : ''; }
+  function dfySavedKeyLabel(tail) { return '已保存 ✓（尾号 ' + (tail || '****') + '）'; }
+  function dfyKeySummaryText(groqSaved, geminiSaved) {
+    const n = (groqSaved ? 1 : 0) + (geminiSaved ? 1 : 0);
+    return '已保存 ' + n + '/2 个 Key：Groq ' + (groqSaved ? '✓' : '未填') +
+      '，Gemini ' + (geminiSaved ? '✓' : '未填') + '。';
+  }
   let dfyLlmEnabled = false;
   let dfyLlmLoaded = false;
   function dfyRefreshTranslations() {
@@ -2778,8 +2878,10 @@
       chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
         const hadFree = [...cache.keys()].some(
           (k) => k.startsWith('v55:free:') || k.startsWith('v54:free:'));
-        dfySetLlmEnabled('groq', !!(r && String(r.dfyGroqKeyV1 || '').trim()), false);
-        dfySetLlmEnabled('gemini', !!(r && String(r.dfyGeminiKeyV1 || '').trim()), false);
+        dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
+        dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
+        dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
+        dfySetLlmEnabled('gemini', !!dfyKeyTails.gemini, false);
         // 刚更新/刚打开页面时先按免费链路译了几条、Key 随后才读到：补刷一次
         if (dfyLlmEnabled && hadFree) dfyRefreshTranslations();
       });
@@ -2787,10 +2889,12 @@
         chrome.storage.onChanged.addListener((changes, area) => {
           if (area !== 'local') return;
           if (changes.dfyGroqKeyV1) {
-            dfySetLlmEnabled('groq', !!String(changes.dfyGroqKeyV1.newValue || '').trim(), true);
+            dfyKeyTails.groq = dfyKeyTailOf(changes.dfyGroqKeyV1.newValue);
+            dfySetLlmEnabled('groq', !!dfyKeyTails.groq, true);
           }
           if (changes.dfyGeminiKeyV1) {
-            dfySetLlmEnabled('gemini', !!String(changes.dfyGeminiKeyV1.newValue || '').trim(), true);
+            dfyKeyTails.gemini = dfyKeyTailOf(changes.dfyGeminiKeyV1.newValue);
+            dfySetLlmEnabled('gemini', !!dfyKeyTails.gemini, true);
           }
         });
       }
@@ -6932,7 +7036,8 @@
     });
   }
 
-  // 玻璃通透感：0=更实，100=更透；透明度与模糊联动，偏好存 localStorage
+  // 玻璃通透感：v5.5.1 起去掉滑杆，固定最通透（原滑杆最大值 100）；
+  // 旧的已存通透度忽略并迁移为 100。面板实底规矩不变，只改通透度。
   function applyGlassTransparency(v) {
     const t = Math.max(0, Math.min(100, Number(v) || 0)) / 100;
     dfyGlassT = t;
@@ -6950,11 +7055,8 @@
     dfyApplyGlassScale();
   }
   function glassTransparency() {
-    try {
-      const v = localStorage.getItem('dfyGlassTransparency');
-      if (v !== null && v !== '') return Math.max(0, Math.min(100, Number(v) || 0));
-    } catch (e) {}
-    return 55;
+    try { localStorage.setItem('dfyGlassTransparency', '100'); } catch (e) {}
+    return 100;
   }
 
   function ensureToolbar() {
@@ -7127,58 +7229,72 @@
     settingsHead.className = 'dfy-settings-head';
     const settingsTitle = document.createElement('span');
     settingsTitle.textContent = '设置';
-    const glassPct = document.createElement('span');
-    glassPct.className = 'dfy-settings-pct';
-    settingsHead.append(settingsTitle, glassPct);
-    const glassCtl = document.createElement('label');
-    glassCtl.className = 'dfy-glass-ctl';
-    glassCtl.title = '玻璃通透感：往右更通透（更透明+折射更强），自动记住';
-    const glassLabel = document.createElement('span');
-    glassLabel.textContent = '玻璃通透';
-    const glassRange = document.createElement('input');
-    glassRange.type = 'range';
-    glassRange.min = '0'; glassRange.max = '100'; glassRange.step = '1';
-    glassRange.value = String(glassTransparency());
-    glassRange.setAttribute('aria-label', '玻璃通透感');
-    glassPct.textContent = glassRange.value + '%';
-    glassRange.addEventListener('input', () => {
-      glassPct.textContent = glassRange.value + '%';
-      applyGlassTransparency(glassRange.value);
-      try { localStorage.setItem('dfyGlassTransparency', glassRange.value); } catch (e) {}
-    });
-    glassCtl.append(glassLabel, glassRange);
-    const settingsHint = document.createElement('div');
-    settingsHint.className = 'dfy-settings-hint';
-    settingsHint.textContent = '往右更通透，折射更强；自动记住。';
+    settingsHead.append(settingsTitle);
     // v5.5.0 大模型翻译双免费轮换：两个 Key 都只存本机 chrome.storage.local，
     // 不进分发包；没填走免费链路。输入框不回显已存的 Key，只显示状态。
     // Gemini 用手机上同一个 Google 账号在 AI Studio 领免费 Key（App 账号
     // 不等于 API 额度）；ChatGPT/Grok API 通常另付费，不接。
     let dfyLlmStatusCache = null;
+    const llmSummary = document.createElement('div');
+    llmSummary.className = 'dfy-groq-status';
+    llmSummary.dataset.dfyLlmSummary = '1';
     const paintLlmStatuses = () => {
+      const summaryNode = document.querySelector('[data-dfy-llm-summary]');
+      if (summaryNode) {
+        summaryNode.textContent = dfyKeySummaryText(dfyGroqEnabled, dfyGeminiEnabled);
+      }
       document.querySelectorAll('[data-dfy-llm-status]').forEach((node) => {
         const provider = node.dataset.dfyLlmStatus;
         const enabled = provider === 'groq' ? dfyGroqEnabled : dfyGeminiEnabled;
         const st = dfyLlmStatusCache && dfyLlmStatusCache[provider];
-        const clearBtn = node.parentElement &&
-          node.parentElement.querySelector('[data-dfy-llm-clear]');
+        const ctlRoot = node.parentElement;
+        const clearBtn = ctlRoot && ctlRoot.querySelector('[data-dfy-llm-clear]');
+        const saveBtn = ctlRoot && ctlRoot.querySelector('[data-dfy-llm-save]');
+        const keyInput = ctlRoot && ctlRoot.querySelector('[data-dfy-llm-input]');
         if (clearBtn) clearBtn.style.display = enabled ? '' : 'none';
+        // v5.5.1：保存状态一眼看清——无新输入时按钮禁用，已存变「已保存 ✓」，
+        // 输入框占位带尾号；粘贴了新 Key 才亮起「保存/保存新 Key」。
+        const hasNew = !!(keyInput && keyInput.value.trim());
+        if (saveBtn) {
+          saveBtn.disabled = !hasNew;
+          saveBtn.textContent = hasNew ? (enabled ? '保存新 Key' : '保存')
+            : (enabled ? '已保存 ✓' : '保存');
+        }
+        if (keyInput) {
+          keyInput.placeholder = enabled
+            ? dfySavedKeyLabel(dfyKeyTails[provider]) + '，粘贴新 Key 可更换'
+            : (keyInput.dataset.dfyPlaceholder || keyInput.placeholder);
+        }
+        const savedPrefix = enabled ? dfySavedKeyLabel(dfyKeyTails[provider]) + '。' : '未保存。';
         if (!enabled) {
-          node.textContent = provider === 'gemini'
+          node.textContent = savedPrefix + (provider === 'gemini'
             ? '未开启。点上面链接，用手机上同一个 Google 账号登录 AI Studio → Create API key（免费版、不用绑卡）→ 复制粘贴到这里保存。免费版内容可能被 Google 用于改进产品；Key 只存这台电脑浏览器里，不要发聊天里。'
-            : '未开启。点上面链接在 Groq 控制台复制/新建免费 Key，粘贴保存。Key 只存这台电脑浏览器里，不要发聊天里。';
+            : '未开启。点上面链接在 Groq 控制台复制/新建免费 Key，粘贴保存。Key 只存这台电脑浏览器里，不要发聊天里。');
         } else if (st && st.badKey) {
-          node.textContent = '⚠️ 这把 Key 好像无效（已被标记、不再重试），请检查后重新粘贴保存；期间自动用另一家/免费链路。';
+          node.textContent = savedPrefix + '⚠️ 这把 Key 好像无效（已被标记、不再重试），请检查后重新粘贴保存；期间自动用另一家/免费链路。';
         } else if (st && st.cooldownUntil > Date.now()) {
           const mins = Math.max(1, Math.ceil((st.cooldownUntil - Date.now()) / 60000));
-          node.textContent = '已开启，刚碰到限流/故障，冷却约 ' + mins +
+          node.textContent = savedPrefix + '已开启，刚碰到限流/故障，冷却约 ' + mins +
             ' 分钟，期间自动用另一家/免费链路。Key 只存这台电脑浏览器里。';
         } else {
-          node.textContent = provider === 'gemini'
+          node.textContent = savedPrefix + (provider === 'gemini'
             ? '已开启：Groq 限流/超时自动切 Gemini 免费版。免费版内容可能被 Google 用于改进产品；Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。'
-            : '已开启：优先 Groq 大模型翻译，限流/超时自动切 Gemini（填了的话）或免费链路。Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。';
+            : '已开启：优先 Groq 大模型翻译，限流/超时自动切 Gemini（填了的话）或免费链路。Key 只存这台电脑浏览器里，别把填了 Key 的浏览器配置分享给别人。');
         }
       });
+    };
+    const refreshKeyTails = () => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
+            dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
+            dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
+            dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
+            dfySetLlmEnabled('gemini', !!dfyKeyTails.gemini, false);
+            paintLlmStatuses();
+          });
+        }
+      } catch (e) { /* 读不到就按当前状态显示 */ }
     };
     const refreshLlmStatus = async () => {
       try {
@@ -7200,13 +7316,18 @@
       input.type = 'password';
       input.className = 'dfy-groq-input';
       input.placeholder = placeholder;
+      input.dataset.dfyPlaceholder = placeholder;
+      input.dataset.dfyLlmInput = provider;
+      input.addEventListener('input', () => paintLlmStatuses());
       input.autocomplete = 'off';
       input.spellcheck = false;
       input.setAttribute('aria-label', title + ' Key');
       const save = document.createElement('button');
       save.type = 'button';
       save.className = 'dfy-groq-btn';
+      save.dataset.dfyLlmSave = provider;
       save.textContent = '保存';
+      save.disabled = true;
       const clear = document.createElement('button');
       clear.type = 'button';
       clear.className = 'dfy-groq-btn';
@@ -7232,18 +7353,25 @@
           return;
         }
         chrome.storage.local.set({ [storageField]: val }, () => {
+          if (chrome.runtime && chrome.runtime.lastError) {
+            showToast(bar, '保存失败，请重试');
+            return;
+          }
           input.value = '';
+          dfyKeyTails[provider] = dfyKeyTailOf(val);
           dfySetLlmEnabled(provider, true, true);
           dfyLlmStatusCache = null;
           paintLlmStatuses();
           refreshLlmStatus();
-          showToast(bar, '大模型翻译已开启，正在按新链路重译');
+          showToast(bar, (provider === 'groq' ? 'Groq' : 'Gemini') + ' Key ' +
+            dfySavedKeyLabel(dfyKeyTails[provider]) + '，正在按新链路重译');
         });
       };
       clear.onclick = () => {
         if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
         chrome.storage.local.remove(storageField, () => {
           input.value = '';
+          dfyKeyTails[provider] = '';
           dfySetLlmEnabled(provider, false, false);
           dfyLlmStatusCache = null;
           paintLlmStatuses();
@@ -7263,11 +7391,11 @@
     llmHint.className = 'dfy-groq-status';
     llmHint.textContent = '两家都填自动轮换：Groq 先、限流切 Gemini、都失败走免费翻译。' +
       'ChatGPT/Grok 的 App 账号不能直接当 API 用（通常另付费），所以不接；Gemini 用同一个 Google 账号领免费 Key 就行。';
-    settingsPop.append(settingsHead, glassCtl, settingsHint, groqCtl, geminiCtl, llmHint);
+    settingsPop.append(settingsHead, llmSummary, groqCtl, geminiCtl, llmHint);
     const setSettingsOpen = (open) => {
       settingsWrap.classList.toggle('dfy-open', open);
       btnSettings.setAttribute('aria-expanded', String(open));
-      if (open) { refreshGlass(); paintLlmStatuses(); refreshLlmStatus(); }
+      if (open) { refreshGlass(); paintLlmStatuses(); refreshKeyTails(); refreshLlmStatus(); }
     };
     btnSettings.onclick = (ev) => {
       ev.stopPropagation();

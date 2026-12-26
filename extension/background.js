@@ -1,4 +1,4 @@
-// WhatsApp 翻译助手 background service worker v5.5.0
+// WhatsApp 翻译助手 background service worker v5.5.1
 // v5.5.0：可选大模型翻译双免费轮换——Groq openai/gpt-oss-120b 优先，
 // 限流/超时/5xx 自动切 Gemini 3.5 Flash-Lite 免费版，都失败回退免费链路。
 // 两个 Key 都只由用户本人在设置里粘贴、只存 chrome.storage.local，后台读取后
