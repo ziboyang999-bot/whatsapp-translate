@@ -1,4 +1,8 @@
-// WhatsApp 翻译助手 v5.6.1（大肥鱼）
+// WhatsApp 翻译助手 v5.6.2（大肥鱼）
+// v5.6.2：收起后的「译」悬浮球可拖动（鼠标/触摸，移动超阈值算拖动不误触
+// 展开，短按才展开）；位置记 chrome.storage.local，刷新/重开还在原位，
+// 窗口变小自动夹回可见区；展开后工具栏贴着球展开且不出屏幕，菜单/面板
+// 在球靠上时改向下展开。没拖过仍是原默认位置（输入框上方）。
 // v5.6.1：翻译先纠错——客户原文拼写/语法/口语错误先纠正再按原意翻
 // （тонаж=тоннаж吨位拼错，不能翻成语气）；大模型提示词+免费链路预处理
 // 易混词修正+术语评分+译后兜底，旧译文缓存作废重译。
@@ -137,7 +141,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.1';
+  const DFY_VERSION = '5.6.2';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -331,7 +335,20 @@
   }
   #dfy-toolbar .dfy-min:hover{ background:var(--dfy-hover); color:var(--dfy-text); }
   #dfy-toolbar.dfy-collapsed .dfy-seg,#dfy-toolbar.dfy-collapsed .dfy-go{ display:none; }
-  #dfy-toolbar.dfy-collapsed{ padding:4px 6px; }
+  /* v5.6.2 最小化=「译」悬浮球：只剩一个圆球，可拖动（touch-action 关掉触摸滚动抢手势） */
+  #dfy-toolbar.dfy-collapsed{
+    padding:4px; cursor:grab; touch-action:none;
+    user-select:none; -webkit-user-select:none;
+  }
+  #dfy-toolbar.dfy-collapsed .dfy-min{
+    width:32px; height:32px; margin-left:0; font-size:15px; font-weight:600;
+    color:var(--dfy-text); cursor:grab; touch-action:none;
+  }
+  #dfy-toolbar.dfy-dragging,#dfy-toolbar.dfy-dragging .dfy-min{ cursor:grabbing; }
+  #dfy-toolbar.dfy-dragging{ animation:none; }
+  /* 球拖到屏幕上半部展开时，语种/设置菜单改向下开，不出屏幕 */
+  #dfy-toolbar.dfy-open-down .dfy-lang-menu{ bottom:auto; top:calc(100% + 10px); }
+  #dfy-toolbar.dfy-open-down .dfy-settings-pop{ bottom:auto; top:calc(100% + 10px); }
   #dfy-toolbar .dfy-auto{
     appearance:none; flex:none; display:inline-flex; align-items:center; gap:5px;
     border:none; background:transparent; color:var(--dfy-sub);
@@ -4174,33 +4191,181 @@
     }
     toast.textContent = msg;
     const r = bar.getBoundingClientRect();
-    toast.style.left = Math.round(r.left) + 'px';
-    toast.style.bottom = Math.round(window.innerHeight - r.top + 6) + 'px';
+    toast.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - 240))) + 'px';
+    if (r.top < 70) { // 球/工具栏靠上：toast 改显示在下方，不出屏幕
+      toast.style.top = Math.round(r.bottom + 6) + 'px';
+      toast.style.bottom = 'auto';
+    } else {
+      toast.style.top = 'auto';
+      toast.style.bottom = Math.round(window.innerHeight - r.top + 6) + 'px';
+    }
     toast.classList.add('dfy-show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), ms || 3000);
   }
+  // ---------- v5.6.2 悬浮球拖动（最小化状态） ----------
+  // 没拖过：工具栏仍锚在输入框上方（原行为）。拖过一次后记住球的位置
+  // （chrome.storage.local，油猴版 localStorage 兜底），收起是球、展开贴着球。
+  const DFY_BALL_POS_KEY = 'dfyBallPosV1';
+  const DFY_BALL_DRAG_THRESHOLD = 5; // 移动超过 5px 才算拖动，短按仍是点击展开
+  let dfyBallPos = null;             // {x,y} 球左上角的视口坐标，null=没拖过用默认位
+  let dfyBallPosLoaded = false;
+  let dfySuppressBallClickUntil = 0; // 拖动松手后吞掉随之而来的 click，防误触展开
+  function dfyClampBallPos(pos, vw, vh, w, h) {
+    const maxX = Math.max(4, vw - w - 4);
+    const maxY = Math.max(4, vh - h - 4);
+    return {
+      x: Math.round(Math.max(4, Math.min(Number(pos && pos.x) || 0, maxX))),
+      y: Math.round(Math.max(4, Math.min(Number(pos && pos.y) || 0, maxY))),
+    };
+  }
+  function dfyBallDragMoved(dx, dy) {
+    return Math.hypot(dx, dy) > DFY_BALL_DRAG_THRESHOLD;
+  }
+  // 展开时工具栏左上角：贴着球、整条不出屏幕（球在右边就向左展开）
+  function dfyExpandedPos(ballPos, barW, barH, vw, vh) {
+    return {
+      x: Math.round(Math.max(4, Math.min(ballPos.x, Math.max(4, vw - barW - 4)))),
+      y: Math.round(Math.max(4, Math.min(ballPos.y, Math.max(4, vh - barH - 4)))),
+    };
+  }
+  function dfySaveBallPos() {
+    if (!dfyBallPos) return;
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ [DFY_BALL_POS_KEY]: dfyBallPos });
+        return;
+      }
+    } catch (e) { /* 走 localStorage */ }
+    try { localStorage.setItem(DFY_BALL_POS_KEY, JSON.stringify(dfyBallPos)); } catch (e) {}
+  }
+  function dfyLoadBallPos(done) {
+    if (dfyBallPosLoaded) { if (done) done(); return; }
+    dfyBallPosLoaded = true;
+    const apply = (v) => {
+      if (v && isFinite(v.x) && isFinite(v.y)) dfyBallPos = { x: +v.x, y: +v.y };
+      if (done) done();
+    };
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(DFY_BALL_POS_KEY, (r) => apply(r && r[DFY_BALL_POS_KEY]));
+        return;
+      }
+    } catch (e) { /* 走 localStorage */ }
+    try { apply(JSON.parse(localStorage.getItem(DFY_BALL_POS_KEY) || 'null')); }
+    catch (e) { apply(null); }
+  }
+  // 面板贴着工具栏：上方放得下就开在上方，球靠上就改开在下方；左右夹回屏幕内
+  function dfyPositionPanelNearBar(panel, bar) {
+    const r = bar.getBoundingClientRect();
+    const pw = panel.offsetWidth || 320;
+    const ph = panel.offsetHeight || 0;
+    panel.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - pw - 6))) + 'px';
+    if (ph && r.top - ph - 8 < 6 && r.bottom + 8 + ph <= window.innerHeight - 4) {
+      panel.style.top = Math.round(r.bottom + 8) + 'px';
+      panel.style.bottom = 'auto';
+    } else {
+      panel.style.top = 'auto';
+      panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
+    }
+    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+  }
   function positionToolbar(bar) {
+    if (bar.classList.contains('dfy-dragging')) return; // 拖动中不抢位置
     const footer = getFooter();
     if (!footer) { bar.style.display = 'none'; togglePhrasePanel(bar, false); togglePiPanel(bar, false); toggleCustomerPanel(bar, false); return; }
     const r = footer.getBoundingClientRect();
     if (!r.width || r.bottom < 0 || r.top > window.innerHeight) { bar.style.display = 'none'; return; }
-    const maxW = Math.max(280, Math.min(r.width - 16, window.innerWidth - 16, 860));
-    const leftPx = Math.max(8, Math.min(r.left + 8, window.innerWidth - maxW - 8));
-    const left = Math.round(leftPx) + 'px'; // 左对齐且不超聊天区/窗口，滑杆旋钮和收起按钮不被裁
     const theme = themeOf(footer);
     if (bar.dataset.dfyTheme !== theme) bar.dataset.dfyTheme = theme;
-    const bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
-    if (bar.style.left !== left) bar.style.left = left;
     if (bar.style.width) bar.style.width = '';
-    const maxWidth = Math.round(maxW) + 'px';
-    if (bar.style.maxWidth !== maxWidth) bar.style.maxWidth = maxWidth;
-    if (bar.style.bottom !== bottom) bar.style.bottom = bottom;
     if (bar.style.display !== 'flex') bar.style.display = 'flex';
+    if (dfyBallPos) {
+      // 拖过：收起=球在记住的位置；展开=工具栏贴着球且不出屏幕。
+      // 窗口变小球出界时夹回可见区并更新记忆。
+      const collapsed = bar.classList.contains('dfy-collapsed');
+      const maxW = Math.max(280, Math.min(window.innerWidth - 16, 860));
+      const maxWidth = Math.round(maxW) + 'px';
+      if (bar.style.maxWidth !== maxWidth) bar.style.maxWidth = maxWidth;
+      const bw = bar.offsetWidth || (collapsed ? 40 : 280);
+      const bh = bar.offsetHeight || 40;
+      const clampedBall = dfyClampBallPos(dfyBallPos, window.innerWidth, window.innerHeight,
+        collapsed ? bw : 40, collapsed ? bh : 40);
+      if (clampedBall.x !== dfyBallPos.x || clampedBall.y !== dfyBallPos.y) {
+        dfyBallPos = clampedBall;
+        dfySaveBallPos();
+      }
+      const at = collapsed ? dfyBallPos
+        : dfyExpandedPos(dfyBallPos, bw, bh, window.innerWidth, window.innerHeight);
+      bar.style.left = at.x + 'px';
+      bar.style.top = at.y + 'px';
+      bar.style.bottom = 'auto';
+      bar.classList.toggle('dfy-open-down', at.y < 360);
+    } else {
+      const maxW = Math.max(280, Math.min(r.width - 16, window.innerWidth - 16, 860));
+      const leftPx = Math.max(8, Math.min(r.left + 8, window.innerWidth - maxW - 8));
+      const left = Math.round(leftPx) + 'px'; // 左对齐且不超聊天区/窗口，滑杆旋钮和收起按钮不被裁
+      const bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
+      if (bar.style.left !== left) bar.style.left = left;
+      const maxWidth = Math.round(maxW) + 'px';
+      if (bar.style.maxWidth !== maxWidth) bar.style.maxWidth = maxWidth;
+      if (bar.style.top) bar.style.top = '';
+      if (bar.style.bottom !== bottom) bar.style.bottom = bottom;
+      bar.classList.remove('dfy-open-down');
+    }
     refreshGlass();
     positionPhrasePanel();
     positionPiPanel();
     positionCustomerPanel();
+  }
+  // 悬浮球拖动：pointer events 统一鼠标/触摸/笔；只在收起（球）状态生效。
+  function attachBallDrag(bar) {
+    let drag = null;
+    bar.addEventListener('pointerdown', (e) => {
+      if (!bar.classList.contains('dfy-collapsed')) return;
+      if (e.button !== undefined && e.button > 0) return; // 只认主键/触摸
+      const r = bar.getBoundingClientRect();
+      drag = {
+        id: e.pointerId, startX: e.clientX, startY: e.clientY,
+        origX: r.left, origY: r.top, w: r.width || 40, h: r.height || 40,
+        moved: false,
+      };
+      try { bar.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && !dfyBallDragMoved(dx, dy)) return; // 还没超阈值，按点击算
+      if (!drag.moved) { drag.moved = true; bar.classList.add('dfy-dragging'); }
+      dfyBallPos = dfyClampBallPos(
+        { x: drag.origX + dx, y: drag.origY + dy },
+        window.innerWidth, window.innerHeight, drag.w, drag.h);
+      bar.style.left = dfyBallPos.x + 'px';
+      bar.style.top = dfyBallPos.y + 'px';
+      bar.style.bottom = 'auto';
+      if (e.cancelable) e.preventDefault();
+    });
+    const finish = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const wasDrag = drag.moved;
+      drag = null;
+      bar.classList.remove('dfy-dragging');
+      if (wasDrag) {
+        dfySuppressBallClickUntil = Date.now() + 400; // 松手的 click 不展开
+        dfySaveBallPos();
+        positionToolbar(bar);
+      }
+    };
+    bar.addEventListener('pointerup', finish);
+    bar.addEventListener('pointercancel', finish);
+    // 拖动后的 click 在捕获阶段吞掉，btnMin 的展开逻辑收不到
+    bar.addEventListener('click', (e) => {
+      if (bar.classList.contains('dfy-collapsed') && Date.now() < dfySuppressBallClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   // ---------- 4) 常用话术库 v3.3 ----------
@@ -4263,10 +4428,7 @@
     const panel = document.getElementById('dfy-phrases');
     const bar = document.getElementById('dfy-toolbar');
     if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
-    const r = bar.getBoundingClientRect();
-    panel.style.left = Math.round(r.left) + 'px';
-    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
-    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+    dfyPositionPanelNearBar(panel, bar);
     refreshGlass();
   }
   async function usePhrase(bar, phrase, asChinese) {
@@ -5746,10 +5908,7 @@
     const panel = document.getElementById('dfy-pi');
     const bar = document.getElementById('dfy-toolbar');
     if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
-    const r = bar.getBoundingClientRect();
-    panel.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - panel.offsetWidth - 6))) + 'px';
-    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
-    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+    dfyPositionPanelNearBar(panel, bar);
   }
   function ensurePiPanel(bar) {
     let panel = document.getElementById('dfy-pi');
@@ -6174,10 +6333,7 @@
     const panel = document.getElementById('dfy-customers');
     const bar = document.getElementById('dfy-toolbar');
     if (!panel || !bar || !panel.classList.contains('dfy-show')) return;
-    const r = bar.getBoundingClientRect();
-    panel.style.left = Math.round(Math.max(6, Math.min(r.left, window.innerWidth - panel.offsetWidth - 6))) + 'px';
-    panel.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
-    panel.dataset.dfyTheme = bar.dataset.dfyTheme || 'dark';
+    dfyPositionPanelNearBar(panel, bar);
   }
   function custField(label, key, value, opts) {
     const o = opts || {};
@@ -7662,10 +7818,11 @@
     btnMin.type = 'button';
     btnMin.className = 'dfy-min';
     btnMin.textContent = '–';
-    btnMin.title = '收起/展开翻译栏';
+    btnMin.title = '收起成悬浮球（可拖动）';
     btnMin.onclick = () => {
       const collapsed = bar.classList.toggle('dfy-collapsed');
       btnMin.textContent = collapsed ? '译' : '–';
+      btnMin.title = collapsed ? '拖动移动，点按展开翻译栏' : '收起成悬浮球（可拖动）';
       if (collapsed) { langWrap.classList.remove('dfy-open'); setSettingsOpen(false); togglePhrasePanel(bar, false); togglePiPanel(bar, false); toggleCustomerPanel(bar, false); }
       positionToolbar(bar);
     };
@@ -7696,8 +7853,10 @@
     attachLens(bar);
     /* v4.9.3 固定环境光已撤：不再采样环境色，只留光随指动+涟漪 */
     attachPointerLight(bar);
+    attachBallDrag(bar); // v5.6.2 收起后的悬浮球可拖动
     document.body.appendChild(bar);
     positionToolbar(bar);
+    dfyLoadBallPos(() => positionToolbar(bar)); // 读回上次拖到的位置
     paintUpdateBtn();
     ensureCustomers().then(() => paintCustBadge()).catch(() => {});
   }
