@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.6.2
+// @version      5.6.3
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；语音输入说中文填入（Chrome扩展版已保存Groq Key走Whisper大模型，无Key/油猴版回退浏览器识别）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,11 +9,12 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.6.2（大肥鱼）
-// v5.6.2：收起后的「译」悬浮球可拖动（鼠标/触摸，移动超阈值算拖动不误触
-// 展开，短按才展开）；位置记 chrome.storage.local，刷新/重开还在原位，
-// 窗口变小自动夹回可见区；展开后工具栏贴着球展开且不出屏幕，菜单/面板
-// 在球靠上时改向下展开。没拖过仍是原默认位置（输入框上方）。
+// WhatsApp 翻译助手 v5.6.3（大肥鱼）
+// v5.6.3：修悬浮球打不开——v5.6.2 在外框上 setPointerCapture，真机 Chrome
+// 把随后的 click 改发给外框，球按钮的 onclick 收不到。现去掉外框捕获，
+// 短按松手(pointerup 未超拖动阈值)直接展开，不依赖 click 到达按钮；
+// 展开回固定默认位置（输入框上方），收起回球拖到的位置。
+// v5.6.2：收起后的「译」悬浮球可拖动，位置记本机，窗口变小夹回可见区。
 // v5.6.1：翻译先纠错——客户原文拼写/语法/口语错误先纠正再按原意翻
 // （тонаж=тоннаж吨位拼错，不能翻成语气）；大模型提示词+免费链路预处理
 // 易混词修正+术语评分+译后兜底，旧译文缓存作废重译。
@@ -152,7 +153,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.2';
+  const DFY_VERSION = '5.6.3';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -346,7 +347,7 @@
   }
   #dfy-toolbar .dfy-min:hover{ background:var(--dfy-hover); color:var(--dfy-text); }
   #dfy-toolbar.dfy-collapsed .dfy-seg,#dfy-toolbar.dfy-collapsed .dfy-go{ display:none; }
-  /* v5.6.2 最小化=「译」悬浮球：只剩一个圆球，可拖动（touch-action 关掉触摸滚动抢手势） */
+  /* v5.6.3 最小化=「译」悬浮球：只剩一个圆球，可拖动（touch-action 关掉触摸滚动抢手势） */
   #dfy-toolbar.dfy-collapsed{
     padding:4px; cursor:grab; touch-action:none;
     user-select:none; -webkit-user-select:none;
@@ -4214,9 +4215,10 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('dfy-show'), ms || 3000);
   }
-  // ---------- v5.6.2 悬浮球拖动（最小化状态） ----------
-  // 没拖过：工具栏仍锚在输入框上方（原行为）。拖过一次后记住球的位置
-  // （chrome.storage.local，油猴版 localStorage 兜底），收起是球、展开贴着球。
+  // ---------- v5.6.3 悬浮球拖动（最小化状态） ----------
+  // 收起=球，可拖动并记住位置（chrome.storage.local，油猴版 localStorage
+  // 兜底）；展开=工具栏回固定默认位置（输入框上方），不跟随球；
+  // 再收起回到球拖到的位置。没拖过球就在默认位置。
   const DFY_BALL_POS_KEY = 'dfyBallPosV1';
   const DFY_BALL_DRAG_THRESHOLD = 5; // 移动超过 5px 才算拖动，短按仍是点击展开
   let dfyBallPos = null;             // {x,y} 球左上角的视口坐标，null=没拖过用默认位
@@ -4232,13 +4234,6 @@
   }
   function dfyBallDragMoved(dx, dy) {
     return Math.hypot(dx, dy) > DFY_BALL_DRAG_THRESHOLD;
-  }
-  // 展开时工具栏左上角：贴着球、整条不出屏幕（球在右边就向左展开）
-  function dfyExpandedPos(ballPos, barW, barH, vw, vh) {
-    return {
-      x: Math.round(Math.max(4, Math.min(ballPos.x, Math.max(4, vw - barW - 4)))),
-      y: Math.round(Math.max(4, Math.min(ballPos.y, Math.max(4, vh - barH - 4)))),
-    };
   }
   function dfySaveBallPos() {
     if (!dfyBallPos) return;
@@ -4291,27 +4286,21 @@
     if (bar.dataset.dfyTheme !== theme) bar.dataset.dfyTheme = theme;
     if (bar.style.width) bar.style.width = '';
     if (bar.style.display !== 'flex') bar.style.display = 'flex';
-    if (dfyBallPos) {
-      // 拖过：收起=球在记住的位置；展开=工具栏贴着球且不出屏幕。
-      // 窗口变小球出界时夹回可见区并更新记忆。
-      const collapsed = bar.classList.contains('dfy-collapsed');
-      const maxW = Math.max(280, Math.min(window.innerWidth - 16, 860));
-      const maxWidth = Math.round(maxW) + 'px';
+    if (dfyBallPos && bar.classList.contains('dfy-collapsed')) {
+      // 收起成球：球在拖到的位置；窗口变小出界时夹回可见区并更新记忆。
+      // 展开不走这里——回下面固定默认位置（输入框上方），不跟随球。
+      const maxWidth = Math.round(Math.max(280, Math.min(window.innerWidth - 16, 860))) + 'px';
       if (bar.style.maxWidth !== maxWidth) bar.style.maxWidth = maxWidth;
-      const bw = bar.offsetWidth || (collapsed ? 40 : 280);
-      const bh = bar.offsetHeight || 40;
       const clampedBall = dfyClampBallPos(dfyBallPos, window.innerWidth, window.innerHeight,
-        collapsed ? bw : 40, collapsed ? bh : 40);
+        bar.offsetWidth || 40, bar.offsetHeight || 40);
       if (clampedBall.x !== dfyBallPos.x || clampedBall.y !== dfyBallPos.y) {
         dfyBallPos = clampedBall;
         dfySaveBallPos();
       }
-      const at = collapsed ? dfyBallPos
-        : dfyExpandedPos(dfyBallPos, bw, bh, window.innerWidth, window.innerHeight);
-      bar.style.left = at.x + 'px';
-      bar.style.top = at.y + 'px';
+      bar.style.left = dfyBallPos.x + 'px';
+      bar.style.top = dfyBallPos.y + 'px';
       bar.style.bottom = 'auto';
-      bar.classList.toggle('dfy-open-down', at.y < 360);
+      bar.classList.remove('dfy-open-down');
     } else {
       const maxW = Math.max(280, Math.min(r.width - 16, window.innerWidth - 16, 860));
       const leftPx = Math.max(8, Math.min(r.left + 8, window.innerWidth - maxW - 8));
@@ -4329,21 +4318,15 @@
     positionPiPanel();
     positionCustomerPanel();
   }
-  // 悬浮球拖动：pointer events 统一鼠标/触摸/笔；只在收起（球）状态生效。
-  function attachBallDrag(bar) {
+  // 悬浮球拖动+点按展开：pointer events 统一鼠标/触摸/笔，只在收起（球）
+  // 状态生效。v5.6.3 关键修复：绝不在 bar 外框上 setPointerCapture——真机
+  // Chrome 会把 pointerup/click 的 target 改到捕获元素，球按钮的 onclick
+  // 永远收不到，球就打不开（jsdom 无此行为，旧测试测不出来）。改用 window
+  // 监听 move/up 跟踪拖动；短按松手直接调 onTap 展开，不依赖 click；
+  // 随后的 click 吞掉，防按钮 onclick 二次切换又收起。
+  function attachBallDrag(bar, onTap) {
     let drag = null;
-    bar.addEventListener('pointerdown', (e) => {
-      if (!bar.classList.contains('dfy-collapsed')) return;
-      if (e.button !== undefined && e.button > 0) return; // 只认主键/触摸
-      const r = bar.getBoundingClientRect();
-      drag = {
-        id: e.pointerId, startX: e.clientX, startY: e.clientY,
-        origX: r.left, origY: r.top, w: r.width || 40, h: r.height || 40,
-        moved: false,
-      };
-      try { bar.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    bar.addEventListener('pointermove', (e) => {
+    const onMove = (e) => {
       if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.startX;
       const dy = e.clientY - drag.startY;
@@ -4356,23 +4339,45 @@
       bar.style.top = dfyBallPos.y + 'px';
       bar.style.bottom = 'auto';
       if (e.cancelable) e.preventDefault();
-    });
-    const finish = (e) => {
+    };
+    const finish = (e, cancelled) => {
       if (!drag || e.pointerId !== drag.id) return;
       const wasDrag = drag.moved;
       drag = null;
       bar.classList.remove('dfy-dragging');
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      // 松手后的 click 一律吞掉：拖动防误触；短按已在下面展开，防 onclick
+      // 二次切换把刚展开的工具栏又收起。
+      dfySuppressBallClickUntil = Date.now() + 400;
       if (wasDrag) {
-        dfySuppressBallClickUntil = Date.now() + 400; // 松手的 click 不展开
         dfySaveBallPos();
         positionToolbar(bar);
+      } else if (!cancelled && onTap) {
+        onTap(); // 短按必展开：不依赖 click 是否到达按钮
       }
     };
-    bar.addEventListener('pointerup', finish);
-    bar.addEventListener('pointercancel', finish);
-    // 拖动后的 click 在捕获阶段吞掉，btnMin 的展开逻辑收不到
+    const onUp = (e) => finish(e, false);
+    const onCancel = (e) => finish(e, true);
+    bar.addEventListener('pointerdown', (e) => {
+      if (!bar.classList.contains('dfy-collapsed')) return;
+      if (e.button !== undefined && e.button > 0) return; // 只认主键/触摸
+      if (drag) return;
+      const r = bar.getBoundingClientRect();
+      drag = {
+        id: e.pointerId, startX: e.clientX, startY: e.clientY,
+        origX: r.left, origY: r.top, w: r.width || 40, h: r.height || 40,
+        moved: false,
+      };
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onCancel, true);
+    });
+    // 抑制窗口内的 click 在捕获阶段吞掉（展开后 bar 已非收起态，也要吞，
+    // 否则按钮 onclick 会把工具栏又切回收起）
     bar.addEventListener('click', (e) => {
-      if (bar.classList.contains('dfy-collapsed') && Date.now() < dfySuppressBallClickUntil) {
+      if (Date.now() < dfySuppressBallClickUntil) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -7830,13 +7835,16 @@
     btnMin.className = 'dfy-min';
     btnMin.textContent = '–';
     btnMin.title = '收起成悬浮球（可拖动）';
-    btnMin.onclick = () => {
-      const collapsed = bar.classList.toggle('dfy-collapsed');
+    const setCollapsed = (collapsed) => {
+      bar.classList.toggle('dfy-collapsed', collapsed);
       btnMin.textContent = collapsed ? '译' : '–';
       btnMin.title = collapsed ? '拖动移动，点按展开翻译栏' : '收起成悬浮球（可拖动）';
       if (collapsed) { langWrap.classList.remove('dfy-open'); setSettingsOpen(false); togglePhrasePanel(bar, false); togglePiPanel(bar, false); toggleCustomerPanel(bar, false); }
-      positionToolbar(bar);
+      positionToolbar(bar); // 展开回固定位，收起回球位
     };
+    // 键盘 Enter/空格等无 pointer 的 click 走这里；鼠标短按由 attachBallDrag
+    // 的 pointerup 直接展开并吞掉随后的 click，不会二次切换。
+    btnMin.onclick = () => setCollapsed(!bar.classList.contains('dfy-collapsed'));
     btnGo.onclick = async () => {
       const el = getComposer(); if (!el) return;
       const text = (el.innerText || '').trim();
@@ -7864,7 +7872,7 @@
     attachLens(bar);
     /* v4.9.3 固定环境光已撤：不再采样环境色，只留光随指动+涟漪 */
     attachPointerLight(bar);
-    attachBallDrag(bar); // v5.6.2 收起后的悬浮球可拖动
+    attachBallDrag(bar, () => setCollapsed(false)); // v5.6.3 球可拖动，短按松手必展开
     document.body.appendChild(bar);
     positionToolbar(bar);
     dfyLoadBallPos(() => positionToolbar(bar)); // 读回上次拖到的位置

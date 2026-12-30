@@ -78,4 +78,4 @@ for (const needle of ['silently correct obvious typos', 'тонаж', 'тонн�
   assert.ok(bg.includes(needle), 'prompt missing: ' + needle);
 }
 console.log('PASS 大模型提示词纠错规则');
-console.log('ALL PASS typo-fix v5.6.2');
+console.log('ALL PASS typo-fix v5.6.3');
