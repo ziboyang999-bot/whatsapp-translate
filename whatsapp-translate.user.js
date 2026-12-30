@@ -18,6 +18,10 @@
 // v5.6.1：翻译先纠错——客户原文拼写/语法/口语错误先纠正再按原意翻
 // （тонаж=тоннаж吨位拼错，不能翻成语气）；大模型提示词+免费链路预处理
 // 易混词修正+术语评分+译后兜底，旧译文缓存作废重译。
+// v5.6.3：易混词表扩到全部16种支持语言（俄/英/乌兹别克/哈萨克/吉尔吉斯/
+// 塔吉克/土耳其/阿塞拜疆/阿拉伯/波斯/乌尔都/西/葡/法/德/中文，另含乌克兰文
+// 来信），只收真实常见错拼、不碰正常词同形（如俄文 жук 甲虫、波斯文 جمله
+// 句子都不改），缓存升 v563 重译。
 // v5.6.0：语音输入——工具栏麦克风按钮，点击开始/再点结束（按住说话松开结束），
 // 中文转文字填入输入框不自动发；优先已保存 Groq Key 走 Whisper 大模型
 // （whisper-large-v3-turbo，保留标点），无 Key/失败回退浏览器 Web Speech 识别，
@@ -2554,9 +2558,84 @@
 
   // 把商务简称/省略句展开成完整原意，避免翻译引擎按中文语序逐字硬译。
   // 只补足句法和行业语境，不新增价格、承诺或原文没有的条件。
+
+  // v5.6.3 全16语种易混词典：只收真实常见的明确错拼（多为少字母、键盘无
+  // 本语种字母、ة/ه 与 ي/ی 混写），正常词同形一律不收，防误改。
+  // 按语言：en 英文 / uz 乌兹别克 / kk 哈萨克 / ky 吉尔吉斯 / tg 塔吉克 /
+  // tr 土耳其 / az 阿塞拜疆 / ar 阿拉伯 / fa 波斯 / ur 乌尔都 / es 西班牙 /
+  // pt 葡萄牙 / fr 法文 / de 德文 / uk 乌克兰（俄文在下面分支另有词表）。
+  const DFY_TYPO_FIXES = [
+    // en
+    ['contaner', 'container'], ['contianer', 'container'], ['catelog', 'catalog'],
+    ['cataloge', 'catalogue'], ['wholsale', 'wholesale'], ['wholeslae', 'wholesale'],
+    ['delivry', 'delivery'], ['delvery', 'delivery'], ['shipement', 'shipment'],
+    ['shiping', 'shipping'], ['quantaty', 'quantity'], ['quantitiy', 'quantity'],
+    ['pricce', 'price'], ['discout', 'discount'], ['dicount', 'discount'],
+    ['payement', 'payment'], ['deposite', 'deposit'], ['balence', 'balance'],
+    ['waranty', 'warranty'], ['thikness', 'thickness'], ['recieve', 'receive'],
+    ['adress', 'address'], ['mesage', 'message'], ['weigth', 'weight'],
+    ['hieght', 'height'], ['widht', 'width'], ['factry', 'factory'],
+    ['prodution', 'production'], ['avilable', 'available'], ['intrested', 'interested'],
+    // uz（eshik 门 / narx 价格 / chegirma 折扣 / ulgurji 批发 / buyurtma 订单）
+    ['narh', 'narx'], ['chegirna', 'chegirma'], ['ulgurju', 'ulgurji'],
+    ['buyurtna', 'buyurtma'], ['tolov', "to'lov"], ['konteynr', 'konteyner'],
+    // kk（俄键盘打哈萨克语：есік 门 / баға 价格 / жеңілдік 折扣 / төлем 付款）
+    ['есик', 'есік'], ['бага', 'баға'], ['жеткизу', 'жеткізу'],
+    ['женилдик', 'жеңілдік'], ['котерме', 'көтерме'], ['толем', 'төлем'],
+    ['койма', 'қойма'], ['кулып', 'құлып'], ['тутка', 'тұтқа'],
+    // ky（эшик 门 / баа 价格 / арзандатуу 折扣 / төлөм 付款）
+    ['жеткируу', 'жеткирүү'], ['арзандату', 'арзандатуу'],
+    ['дун', 'дүң'], ['толом', 'төлөм'],
+    // tg（дар 门 / нарх 价格 / тахфиф 折扣 / қулф 锁）
+    ['расондан', 'расонидан'], ['кулф', 'қулф'],
+    // tr（无土耳其键盘：kapı 门 / fiyat 价格 / sipariş 订单 / ödeme 付款）
+    ['kapi', 'kapı'], ['siparis', 'sipariş'], ['odeme', 'ödeme'],
+    ['yuk', 'yük'], ['mentese', 'menteşe'], ['celik', 'çelik'],
+    ['kalinlik', 'kalınlık'], ['konteynir', 'konteyner'],
+    ['gonderim', 'gönderim'], ['agirlik', 'ağırlık'], ['olcu', 'ölçü'],
+    // az（qapı 门 / qiymət 价格 / çatdırılma 配送 / ödəniş 付款）
+    ['qapi', 'qapı'], ['qiymet', 'qiymət'], ['catdirilma', 'çatdırılma'],
+    ['sifaris', 'sifariş'], ['odenis', 'ödəniş'],
+    // ar（باب 门 / سعر 价格 / كتالوج 目录 / شحنة 货物，ة 写成 ه 是常见错）
+    ['كتالوك', 'كتالوج'], ['شحنه', 'شحنة'], ['حاويه', 'حاوية'],
+    ['مفصله', 'مفصلة'], ['سماكه', 'سماكة'],
+    // fa（در 门 / قیمت 价格 / دستگیره 把手，阿拉伯 ي/ك 混写）
+    ['قيمت', 'قیمت'], ['دستگيره', 'دستگیره'], ['كاتالوگ', 'کاتالوگ'],
+    // ur（دروازہ 门 / قیمت 价格 / کیٹلاگ 目录 / ادائیگی 付款）
+    ['کیٹالاگ', 'کیٹلاگ'], ['ادایگی', 'ادائیگی'], ['موٹای', 'موٹائی'],
+    // es（puerta 门 / precio 价格 / catálogo 目录 / almacén 仓库）
+    ['catalogo', 'catálogo'], ['almacen', 'almacén'], ['contendor', 'contenedor'],
+    ['desuento', 'descuento'], ['presio', 'precio'],
+    // pt（porta 门 / preço 价格 / armazém 仓库 / maçaneta 把手）
+    ['preco', 'preço'], ['armazem', 'armazém'], ['conteiner', 'contêiner'],
+    ['macaneta', 'maçaneta'], ['dobradica', 'dobradiça'], ['aco', 'aço'],
+    // fr（porte 门 / prix 价格 / livraison 配送 / entrepôt 仓库）
+    ['livrason', 'livraison'], ['entrepot', 'entrepôt'], ['poignee', 'poignée'],
+    ['charniere', 'charnière'], ['epaisseur', 'épaisseur'],
+    ['paiemment', 'paiement'], ['comande', 'commande'],
+    // de（Tür 门 / Preis 价格 / Lieferung 配送 / Bestellung 订单）
+    ['lieferrung', 'Lieferung'], ['kattalog', 'Katalog'],
+    ['grosshandel', 'Großhandel'], ['bestellug', 'Bestellung'], ['zahlug', 'Zahlung'],
+    // uk（двері 门 / ціна 价格 / замовлення 订单）
+    ['замовленя', 'замовлення'], ['цина', 'ціна'],
+  ];
+  const DFY_TYPO_FIXES_ZH = [['集装相', '集装箱']];
+  function dfyApplyTypoFixes(t, pairs) {
+    for (const [wrong, right] of pairs) {
+      if (/[\u4e00-\u9fff]/.test(wrong)) { t = t.split(wrong).join(right); continue; } // 中文无词边界
+      const esc = wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      t = t.replace(new RegExp('(?<![\\p{L}\\p{M}])' + esc + '(?![\\p{L}\\p{M}])', 'giu'),
+        (m) => (m[0] === m[0].toUpperCase() && m[0] !== m[0].toLowerCase()
+          ? right[0].toUpperCase() + right.slice(1) : right));
+    }
+    return t;
+  }
   function prepareSource(text, sl, tl) {
     let t = String(text || '').replace(/\r\n?/g, '\n').trim();
     const src = detectSourceLang(t, sl);
+    // 全语种易混词先纠（来信语种识别只分俄/乌/中/英，其余按词形命中，
+    // 错拼词形各语种互不重叠，正常词不误改）
+    t = dfyApplyTypoFixes(t, (src === 'zh-CN' || src === 'zh') ? DFY_TYPO_FIXES_ZH : DFY_TYPO_FIXES);
     if (src === 'zh-CN' || src === 'zh') {
       const rules = [
         [/这个价格确实做不了|这个价格做不了|这价格做不了|价格做不了/g, '按这个价格我们确实做不了'],
@@ -2926,7 +3005,7 @@
   function dfyRefreshTranslations() {
     // Key 刚填上/换掉：清掉免费链路旧译文与已插入气泡，按新链路重译可见消息
     for (const k of [...cache.keys()]) {
-      if (k.startsWith('v561:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
+      if (k.startsWith('v563:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
     }
     persistCache();
     document.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
@@ -2950,7 +3029,7 @@
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
         const hadFree = [...cache.keys()].some(
-          (k) => k.startsWith('v561:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
+          (k) => k.startsWith('v563:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
         dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
         dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
         dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
@@ -3095,14 +3174,14 @@
     // 缓存按引擎分开：填了 Key 后不吃免费链路旧译文；大模型失败回退出的
     // 免费译文只存 free 档，下次仍会先试大模型，不被一次限流锁死。
     const mode = dfyLlmEnabled ? 'llm' : 'free';
-    const key = 'v561:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
+    const key = 'v563:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
     if (cache.has(key)) return Promise.resolve(cache.get(key));
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
       const r = await translateNatural(text, sl, tl);
-      const storeKey = 'v561:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
+      const storeKey = 'v563:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
       cache.set(storeKey, r.text); persistCache();
       return r.text;
     })();
@@ -3115,9 +3194,9 @@
     return job;
   }
   const cachedZh = (text) => (dfyLlmEnabled
-    ? cache.get('v561:llm:auto>zh-CN:' + hashOf(text))
-    : cache.get('v561:free:auto>zh-CN:' + hashOf(text)) ||
-      cache.get('v561:llm:auto>zh-CN:' + hashOf(text)));
+    ? cache.get('v563:llm:auto>zh-CN:' + hashOf(text))
+    : cache.get('v563:free:auto>zh-CN:' + hashOf(text)) ||
+      cache.get('v563:llm:auto>zh-CN:' + hashOf(text)));
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }

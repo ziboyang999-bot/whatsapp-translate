@@ -79,3 +79,60 @@ for (const needle of ['silently correct obvious typos', 'тонаж', 'тонн�
 }
 console.log('PASS 大模型提示词纠错规则');
 console.log('ALL PASS typo-fix v5.6.3');
+
+// 8. v5.6.3 全16语种易混词：每种一句带错拼 -> 纠正；正常句不改坏
+const typoCases = [
+  // [语种, 带错拼原句, 纠正后应含, 正常句]
+  ['en', 'Send cataloge and wholsale price, contaner delivry?', 'catalogue and wholesale price, container delivery',
+    'Please send the catalog and wholesale price'],
+  ['uz', 'Eshik narh qancha, chegirna bormi, tolov qanday?', "narx qancha, chegirma bormi, to'lov qanday",
+    'Eshik narxi qancha, chegirma bormi?'],
+  ['kk', 'Есик бага канша, женилдик бар ма, толем калай?', 'Есік баға канша, жеңілдік бар ма, төлем калай',
+    'Есік бағасы қанша, жеңілдік бар ма?'],
+  ['ky', 'Эшик баасы канча, арзандату барбы, толом кандай?', 'арзандатуу барбы, төлөм кандай',
+    'Эшик баасы канча, арзандатуу барбы?'],
+  ['tg', 'Нархи дар чанд аст, расондан ва кулф дорад?', 'расонидан ва қулф дорад',
+    'Нархи дар чанд аст, тахфиф дорад?'],
+  ['tr', 'Celik kapi fiyat nedir, siparis ve odeme nasil?', 'Çelik kapı fiyat nedir, sipariş ve ödeme nasil',
+    'Çelik kapı fiyatı nedir, indirim var mı?'],
+  ['az', 'Qapi qiymet nedir, sifaris ve odenis nece?', 'Qapı qiymət nedir, sifariş ve ödəniş nece',
+    'Qapı qiyməti nədir, endirim var?'],
+  ['ar', 'كم سعر الباب، ارسل كتالوك وتكلفة شحنه', 'كتالوج وتكلفة شحنة',
+    'كم سعر الباب، أرسل الكتالوج من فضلك'],
+  ['fa', 'قيمت در چقدر است، دستگيره و قفل دارد؟', 'قیمت در چقدر است، دستگیره و قفل دارد',
+    'قیمت در چقدر است، تخفیف دارد؟'],
+  ['ur', 'دروازے کی قیمت کیا ہے، کیٹالاگ بھیجیں، ادایگی کیسے ہوگی؟', 'کیٹلاگ بھیجیں، ادائیگی کیسے',
+    'دروازے کی قیمت کیا ہے، رعایت ملے گی؟'],
+  ['es', 'Envia catalogo y presio al por mayor, desuento?', 'catálogo y precio al por mayor, descuento',
+    'Envía el catálogo y el precio al por mayor'],
+  ['pt', 'Envia catalogo e preco no atacado, macaneta incluida?', 'catálogo e preço no atacado, maçaneta incluida',
+    'Envia o catálogo e o preço no atacado'],
+  ['fr', 'Envoyez le catalogue et le prix, livrason et paiemment?', 'livraison et paiement',
+    'Envoyez le catalogue et le prix de livraison'],
+  ['de', 'Bitte Kattalog und Preis, Lieferrung und Zahlug?', 'Katalog und Preis, Lieferung und Zahlung',
+    'Bitte Katalog und Preis mit Lieferung'],
+  ['uk', 'Яка цина дверей, замовленя і знижка?', 'ціна дверей, замовлення і знижка',
+    'Яка ціна дверей, є знижка?'],
+  ['zh', '一个集装相能装多少樘门？', '集装箱能装多少樘门', '一个集装箱能装多少樘门？'],
+];
+for (const [lang, wrong, expect, normal] of typoCases) {
+  const fixed = prepareSource(wrong, 'auto', 'zh-CN');
+  assert.ok(fixed.includes(expect), `${lang} typo fix: ${fixed} should include ${expect}`);
+  const untouched = prepareSource(normal, 'auto', 'zh-CN');
+  // 正常句只允许既有展开规则（如中文补句号），核心词不得被改
+  for (const w of normal.replace(/[？?，。]/g, ' ').split(/\s+/).filter(Boolean)) {
+    assert.ok(untouched.includes(w), `${lang} normal word changed: ${w} in ${untouched}`);
+  }
+  console.log(`PASS ${lang} 纠错+正常句不改坏`);
+}
+// 正常词同形不误改：俄文 жук(甲虫) 不是哈萨克 жүк(货物)
+assert.equal(prepareSource('Жук на двери', 'auto', 'zh-CN'), 'Жук на двери');
+console.log('PASS 正常词同形不误改');
+// 提示词含16语种术语
+for (const needle of ['eshik/narx', 'есік/баға', 'эшик/баа', 'дар/нарх', 'kapı/fiyat',
+  'qapı/qiymət', 'باب/سعر', 'در/قیمت', 'دروازہ/قیمت', 'puerta/precio', 'porta/preço',
+  'porte/prix', 'Tür/Preis', 'двері/ціна', 'contaner=container']) {
+  assert.ok(bg.includes(needle), 'prompt missing lang terms: ' + needle);
+}
+console.log('PASS 提示词16语种术语');
+console.log('ALL PASS typo-fix 16语种 v5.6.3');

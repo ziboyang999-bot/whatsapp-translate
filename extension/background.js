@@ -1,5 +1,5 @@
 // WhatsApp 翻译助手 background service worker v5.6.3
-// v5.6.3：修悬浮球打不开+展开回固定位（content 侧，后台无改动，仅版本同步）。
+// v5.6.3：修悬浮球打不开+展开回固定位；纠错提示词扩到全部16语种门业/物流术语。
 // v5.6.1：翻译先纠错——大模型提示词要求默默纠正客户原文的拼写/语法/口语
 // 省略/打字错误后按原意翻（тонаж 是 тоннаж 吨位拼错，不能按 тон 语气翻），
 // 物流/门业语境优先；免费链路预处理同步修易混词，旧译文缓存作废重译。
@@ -136,6 +136,24 @@ function dfyLlmSystemPrompt(tl) {
     'tonnage does not allow loading it that way; "груз" = cargo, "грузовик" = truck, "поместится" = will ' +
     'it fit, "общий вес" = total weight, "контейнер" = container, "отгрузка" = shipment, "доставка" = ' +
     'delivery, "замок" = door lock (not castle), "двери" = doors, "каталог" = catalog, "скидка" = discount. ' +
+    'Same for every language the customer may write in (door / price / delivery / catalog / discount / ' +
+    'wholesale / order / payment / container / lock): Uzbek eshik/narx/yetkazib berish/katalog/chegirma/' +
+    'ulgurji/buyurtma/to\'lov/konteyner/qulf; Kazakh есік/баға/жеткізу/каталог/жеңілдік/көтерме/' +
+    'тапсырыс/төлем/контейнер/құлып (often typed on a Russian keyboard: есик, бага, толем); ' +
+    'Kyrgyz эшик/баа/жеткирүү/каталог/арзандатуу/дүң/заказ/төлөм/контейнер/кулпу; ' +
+    'Tajik дар/нарх/расонидан/каталог/тахфиф/яклухт/фармоиш/пардохт/контейнер/қулф; ' +
+    'Turkish kapı/fiyat/teslimat/katalog/indirim/toptan/sipariş/ödeme/konteyner/kilit ' +
+    '(often typed without Turkish letters: kapi, siparis, odeme, celik=çelik steel); ' +
+    'Azerbaijani qapı/qiymət/çatdırılma/kataloq/endirim/topdan/sifariş/ödəniş/konteyner/kilid; ' +
+    'Arabic باب/سعر/توصيل/كتالوج/خصم/جملة/طلب/دفع/حاوية/قفل (ة often typed ه: شحنه=شحنة shipment); ' +
+    'Persian در/قیمت/تحویل/کاتالوگ/تخفیف/عمده/سفارش/پرداخت/کانتینر/قفل; ' +
+    'Urdu دروازہ/قیمت/ترسیل/کیٹلاگ/رعایت/تھوک/آرڈر/ادائیگی/کنٹینر/تالا; ' +
+    'Spanish puerta/precio/entrega/catálogo/descuento/al por mayor/pedido/pago/contenedor/cerradura; ' +
+    'Portuguese porta/preço/entrega/catálogo/desconto/atacado/pedido/pagamento/contêiner/fechadura; ' +
+    'French porte/prix/livraison/catalogue/remise/en gros/commande/paiement/conteneur/serrure; ' +
+    'German Tür/Preis/Lieferung/Katalog/Rabatt/Großhandel/Bestellung/Zahlung/Container/Schloss; ' +
+    'Ukrainian двері/ціна/доставка/каталог/знижка/гурт/замовлення/оплата/контейнер/замок; ' +
+    'English typos like contaner=container, wholsale=wholesale, delivry=delivery, cataloge=catalog. ' +
     'First understand the intended meaning, then rewrite it ' +
     'the way a native speaker would naturally say it in a business chat — never word-for-word Chinese-style ' +
     'translation. Keep numbers, prices, quantities, model numbers, sizes, lead times, phone numbers, links, ' +
