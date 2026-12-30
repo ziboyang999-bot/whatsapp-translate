@@ -55,8 +55,8 @@ const r2 = await globalThis.__bg.dfyGroqTranscribe({ audioBase64: audio, content
 assert.deepEqual([r2.ok, r2.error], [false, 'no-key']);
 console.log('PASS groq whisper background mock');
 // 版本同步
-assert(content.includes("const DFY_VERSION = '5.6.0'"));
-assert(userjs.includes('@version      5.6.0'));
+assert(content.includes("const DFY_VERSION = '5.6.1'"));
+assert(userjs.includes('@version      5.6.1'));
 assert.equal(userjs.split('\n').slice(11).join('\n'), content);
-assert(bg.includes('v5.6.0'));
+assert(bg.includes('v5.6.1'));
 console.log('PASS version + userscript sync');

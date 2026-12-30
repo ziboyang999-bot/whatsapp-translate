@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 v5.6.0（大肥鱼）
+// WhatsApp 翻译助手 v5.6.1（大肥鱼）
+// v5.6.1：翻译先纠错——客户原文拼写/语法/口语错误先纠正再按原意翻
+// （тонаж=тоннаж吨位拼错，不能翻成语气）；大模型提示词+免费链路预处理
+// 易混词修正+术语评分+译后兜底，旧译文缓存作废重译。
 // v5.6.0：语音输入——工具栏麦克风按钮，点击开始/再点结束（按住说话松开结束），
 // 中文转文字填入输入框不自动发；优先已保存 Groq Key 走 Whisper 大模型
 // （whisper-large-v3-turbo，保留标点），无 Key/失败回退浏览器 Web Speech 识别，
@@ -134,7 +137,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.0';
+  const DFY_VERSION = '5.6.1';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -2574,6 +2577,26 @@
       // 无句末标点的完整意思补句号，引擎更容易按完整句重组语序；列表/短标题不动
       if (t.length >= 8 && !/[。！？.!?：:；;\n]$/.test(t) && !/^[-•\d]/.test(t)) t += '。';
     } else if (src === 'ru' || src === 'uk') {
+      // v5.6.1 先纠错再翻：客户打字拼写错误按物流/门业语境修正，
+      // 如 тонаж（тоннаж 吨位拼错）不能被引擎认成 тон（语气）。
+      // 只修明确的错拼，不动正常词（тона=吨的复数、тон=语气/色调都不碰）。
+      const fixWord = (wrong, right) => {
+        t = t.replace(new RegExp('(?<![\\p{L}])' + wrong + '(?![\\p{L}])', 'giu'),
+          (m) => (m[0] === m[0].toUpperCase() && m[0] !== m[0].toLowerCase()
+            ? right[0].toUpperCase() + right.slice(1) : right));
+      };
+      fixWord('тонаж', 'тоннаж'); fixWord('тонажа', 'тоннажа');
+      fixWord('тонажу', 'тоннажу'); fixWord('тонажем', 'тоннажем');
+      fixWord('кантейнер', 'контейнер'); fixWord('контенер', 'контейнер');
+      fixWord('контеинер', 'контейнер');
+      fixWord('доствка', 'доставка');
+      fixWord('отгруска', 'отгрузка'); fixWord('загруска', 'загрузка');
+      fixWord('католог', 'каталог'); fixWord('католога', 'каталога');
+      fixWord('скитка', 'скидка'); fixWord('скитку', 'скидку'); fixWord('скитки', 'скидки');
+      fixWord('замог', 'замок'); fixWord('толшина', 'толщина');
+      fixWord('расмер', 'размер'); fixWord('каличество', 'количество');
+      fixWord('сколька', 'сколько'); fixWord('аплата', 'оплата');
+      fixWord('поместица', 'поместится');
       t = t
         .replace(/Сколько будет до\s+([^?？]+?)\s+с доставкой/gi, 'Сколько будет стоить с доставкой до $1')
         .replace(/Что можете сделать по цене/gi, 'Можете предложить цену получше')
@@ -2687,6 +2710,12 @@
       if (/замок|замка/i.test(source)) {
         t = t.replace(/城堡/g, '门锁').replace(/土耳其风格/g, '土耳其锁');
       }
+      // тонаж 是 тоннаж（吨位）拼错，译文里出现语气就是认错词，兜底改回吨位
+      if (/тонаж|тоннаж/i.test(source)) {
+        t = t.replace(/语气不允许这样做/g, '吨位不允许这样装')
+          .replace(/语气不允许/g, '吨位不允许')
+          .replace(/语气/g, '吨位');
+      }
       t = t
         .replace(/事实证明它很贵/g, '价格确实偏高')
         .replace(/事实证明很贵/g, '价格确实偏高')
@@ -2731,6 +2760,12 @@
     [/运费/, { ru: /доставк|перевозк/i, en: /shipping|freight|delivery/i }],
     [/样品/, { ru: /образец|образца/i, en: /sample/i }],
     [/замок/i, { 'zh-CN': /锁/ }],
+    [/тоннаж|тонаж/i, { 'zh-CN': /吨位|载重|吨/ }],
+    [/грузовик/i, { 'zh-CN': /卡车|货车|车/ }],
+    [/груз(?!овик)/i, { 'zh-CN': /货/ }],
+    [/поместится|поместица/i, { 'zh-CN': /装得下|装下|放得下|装/ }],
+    [/общий вес/i, { 'zh-CN': /总重|总重量|重量/ }],
+    [/контейнер|кантейнер/i, { 'zh-CN': /集装箱|柜/ }],
     [/двер/i, { 'zh-CN': /门/ }],
     [/цена|стоит/i, { 'zh-CN': /价|多少钱/ }],
     [/доставк/i, { 'zh-CN': /运费|送货|配送|到/ }],
@@ -2741,7 +2776,7 @@
   const DFY_AKWARD = [
     /франко-завод/i, /подать заявку на завод/i, /позвольте мне/i,
     /will be borne by you/i, /official order/i,
-    /事实证明它很贵/, /这个价格你能做什么/, /城堡/, /离岸价格/,
+    /事实证明它很贵/, /这个价格你能做什么/, /城堡/, /离岸价格/, /语气不允许/,
   ];
   function scoreTranslation(out, source, sl, tl) {
     if (!out) return -999;
@@ -2862,7 +2897,7 @@
   function dfyRefreshTranslations() {
     // Key 刚填上/换掉：清掉免费链路旧译文与已插入气泡，按新链路重译可见消息
     for (const k of [...cache.keys()]) {
-      if (k.startsWith('v55:free:') || k.startsWith('v54:free:')) cache.delete(k);
+      if (k.startsWith('v561:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
     }
     persistCache();
     document.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
@@ -2886,7 +2921,7 @@
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
         const hadFree = [...cache.keys()].some(
-          (k) => k.startsWith('v55:free:') || k.startsWith('v54:free:'));
+          (k) => k.startsWith('v561:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
         dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
         dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
         dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
@@ -3031,14 +3066,14 @@
     // 缓存按引擎分开：填了 Key 后不吃免费链路旧译文；大模型失败回退出的
     // 免费译文只存 free 档，下次仍会先试大模型，不被一次限流锁死。
     const mode = dfyLlmEnabled ? 'llm' : 'free';
-    const key = 'v55:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
+    const key = 'v561:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
     if (cache.has(key)) return Promise.resolve(cache.get(key));
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
       const r = await translateNatural(text, sl, tl);
-      const storeKey = 'v55:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
+      const storeKey = 'v561:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
       cache.set(storeKey, r.text); persistCache();
       return r.text;
     })();
@@ -3051,9 +3086,9 @@
     return job;
   }
   const cachedZh = (text) => (dfyLlmEnabled
-    ? cache.get('v55:llm:auto>zh-CN:' + hashOf(text))
-    : cache.get('v55:free:auto>zh-CN:' + hashOf(text)) ||
-      cache.get('v55:llm:auto>zh-CN:' + hashOf(text)));
+    ? cache.get('v561:llm:auto>zh-CN:' + hashOf(text))
+    : cache.get('v561:free:auto>zh-CN:' + hashOf(text)) ||
+      cache.get('v561:llm:auto>zh-CN:' + hashOf(text)));
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }

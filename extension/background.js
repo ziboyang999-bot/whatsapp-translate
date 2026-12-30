@@ -1,4 +1,7 @@
-// WhatsApp 翻译助手 background service worker v5.6.0
+// WhatsApp 翻译助手 background service worker v5.6.1
+// v5.6.1：翻译先纠错——大模型提示词要求默默纠正客户原文的拼写/语法/口语
+// 省略/打字错误后按原意翻（тонаж 是 тоннаж 吨位拼错，不能按 тон 语气翻），
+// 物流/门业语境优先；免费链路预处理同步修易混词，旧译文缓存作废重译。
 // v5.6.0：语音输入 Groq Whisper 转写——content 录音发来，后台用本机已存
 // Groq Key 调 whisper-large-v3-turbo（中文、保留标点），Key 不进 content/分发包；
 // 无 Key/失败回 {ok:false}，content 回退浏览器 Web Speech 识别。
@@ -123,7 +126,16 @@ const DFY_LANG_NAMES = {
 function dfyLlmSystemPrompt(tl) {
   const target = DFY_LANG_NAMES[tl] || tl;
   return 'You are a professional translator for WhatsApp business chats in the steel entrance door trade. ' +
-    'Translate the user message into ' + target + '. First understand the intended meaning, then rewrite it ' +
+    'Translate the user message into ' + target + '. The sender often types fast with spelling mistakes, ' +
+    'grammar errors, missing words and colloquial shortcuts: first silently correct obvious typos and ' +
+    'grammar in the source and work out what the sender actually meant, then translate that intended ' +
+    'meaning — never translate a misspelled word literally as a different word. Prefer the door-trade and ' +
+    'logistics reading when a word is ambiguous: e.g. Russian "тонаж" is a misspelling of "тоннаж" ' +
+    '(tonnage/load capacity, 吨位), NOT "тон" (tone of voice), so "На это тонаж не позволяет" means the ' +
+    'tonnage does not allow loading it that way; "груз" = cargo, "грузовик" = truck, "поместится" = will ' +
+    'it fit, "общий вес" = total weight, "контейнер" = container, "отгрузка" = shipment, "доставка" = ' +
+    'delivery, "замок" = door lock (not castle), "двери" = doors, "каталог" = catalog, "скидка" = discount. ' +
+    'First understand the intended meaning, then rewrite it ' +
     'the way a native speaker would naturally say it in a business chat — never word-for-word Chinese-style ' +
     'translation. Keep numbers, prices, quantities, model numbers, sizes, lead times, phone numbers, links, ' +
     'emails and payment terms exactly unchanged; do not add or drop conditions, promises or questions. ' +
