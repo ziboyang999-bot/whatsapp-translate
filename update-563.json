@@ -1,0 +1,61 @@
+{
+  "version": "5.6.3",
+  "notes": "v5.6.3 修悬浮球打不开：短按松手直接展开（去掉外框指针捕获，点击不再被改发丢失），拖动松手不误触；展开工具栏回固定默认位置（输入框上方）不跟随球，收起回球拖到的位置并记住。纠错易混词表扩到全部16语种（提示词术语+免费链路错拼词典，正常词不误改）。语音输入、Key保存状态、玻璃UI不变",
+  "files": [
+    {
+      "path": "extension/background.js",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/extension/background.js",
+      "sha256": "4e9f13ebf7aac40833963261b2cf9f1a6ef490b50a897abfc8381350e6eec4b8"
+    },
+    {
+      "path": "extension/content.js",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/extension/content.js",
+      "sha256": "e85394de1b79dcd022b510c635744aeed1c33256ed78592ddb2c36b78310df5e"
+    },
+    {
+      "path": "extension/manifest.json",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/extension/manifest.json",
+      "sha256": "170bc49c6468af4f042955c7a4862e17407d0490c248dc7616d1791a561aeb0a"
+    },
+    {
+      "path": "extension/page-hook.js",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/extension/page-hook.js",
+      "sha256": "d32af66c52f9c0193735cd120f90b803f0cbecb1c2dc2c79eefa0f6b0829bb44"
+    },
+    {
+      "path": "helper/update-source.json",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/update-source.json",
+      "sha256": "f3af4963084411c1bc6571334bea0632147986be88db026c4735ecd946d5ee9b"
+    },
+    {
+      "path": "helper/voice-helper.py",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/voice-helper.py",
+      "sha256": "613c5d60335588b577e20c4556f53d136ea976bbd93409ddf7f4c06924555ea3"
+    },
+    {
+      "path": "helper/停止语音助手.bat",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/%E5%81%9C%E6%AD%A2%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
+      "sha256": "5b36b3d7bcb7b07f3dae8d0922151c5cac3419e6c177bc6ee19de6d29ffc6ec4"
+    },
+    {
+      "path": "helper/启动语音助手.bat",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/%E5%90%AF%E5%8A%A8%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.bat.txt",
+      "sha256": "c8a3cbd4508c35468f7f9a22cf2f3d50a0525aff097126f432aebdb11c800711"
+    },
+    {
+      "path": "helper/启动语音助手.vbs",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/%E5%90%AF%E5%8A%A8%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B.vbs.txt",
+      "sha256": "e3c38e97c15fc0584ef6e5baa349563d9e8b1d7e90dcce3ca98b26840ec78822"
+    },
+    {
+      "path": "helper/更新扩展.bat",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/%E6%9B%B4%E6%96%B0%E6%89%A9%E5%B1%95.bat.txt",
+      "sha256": "ed54fd7d8e9d5215c63359caf0ffc67475a1ef775ae2814ba92674c940c2a0bb"
+    },
+    {
+      "path": "helper/语音助手状态.bat",
+      "url": "https://cdn.jsdelivr.net/gh/ziboyang999-bot/whatsapp-translate@60458f2e952afec0c342e273052902ba32e28c1d/helper/%E8%AF%AD%E9%9F%B3%E5%8A%A9%E6%89%8B%E7%8A%B6%E6%80%81.bat.txt",
+      "sha256": "31afe18ea8071e0c90a546a1e2d6aa0fbf4b8370781d636cb73917804f7477ef"
+    }
+  ]
+}
