@@ -1,5 +1,5 @@
-// WhatsApp 翻译助手 background service worker v5.6.4
-// v5.6.4：长消息整条翻译（提取在 content.js）；后台逻辑不变。
+// WhatsApp 翻译助手 background service worker v5.6.5
+// v5.6.5：语音转写翻译带 ASR 纠错提示——同音误听先还原原意，听不清标不确定不编造。
 // v5.6.1：翻译先纠错——大模型提示词要求默默纠正客户原文的拼写/语法/口语
 // 省略/打字错误后按原意翻（тонаж 是 тоннаж 吨位拼错，不能按 тон 语气翻），
 // 物流/门业语境优先；免费链路预处理同步修易混词，旧译文缓存作废重译。
@@ -124,7 +124,7 @@ const DFY_LANG_NAMES = {
   tr: 'Turkish', az: 'Azerbaijani', ar: 'Arabic', fa: 'Persian', ur: 'Urdu',
   es: 'Spanish', pt: 'Portuguese', fr: 'French', de: 'German',
 };
-function dfyLlmSystemPrompt(tl) {
+function dfyLlmSystemPrompt(tl, voice) {
   const target = DFY_LANG_NAMES[tl] || tl;
   return 'You are a professional translator for WhatsApp business chats in the steel entrance door trade. ' +
     'Translate the user message into ' + target + '. The sender often types fast with spelling mistakes, ' +
@@ -160,6 +160,10 @@ function dfyLlmSystemPrompt(tl) {
     'emails and payment terms exactly unchanged; do not add or drop conditions, promises or questions. ' +
     'Door terms: entrance/security door, door frame, door leaf, lock, handle, hinges, steel sheet thickness, ' +
     'wood-grain finish, wholesale/OEM, ex-factory price, FOB, deposit and balance. ' +
+    (voice ? 'IMPORTANT: the source is a speech-recognition transcript and may contain misheard words, '
+      + 'wrong word endings and garbled names. First reconstruct the most plausible intended sentence '
+      + 'in context, then translate it. If a word, name or number is genuinely unclear, mark that part '
+      + 'in the translation with （听不清） instead of inventing a name, number or promise. ' : '') +
     'Output ONLY the translation, no quotes, no explanation.';
 }
 const dfyGroqSystemPrompt = dfyLlmSystemPrompt; // 兼容旧测试/命名
@@ -201,7 +205,7 @@ function dfyRetryAfterMs(r) {
   } catch (e) { /* ignore */ }
   return 0;
 }
-async function dfyGroqAttempt(key, text, tl, timeoutMs) {
+async function dfyGroqAttempt(key, text, tl, timeoutMs, voice) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -212,7 +216,7 @@ async function dfyGroqAttempt(key, text, tl, timeoutMs) {
       body: JSON.stringify({
         model: DFY_GROQ_MODEL,
         messages: [
-          { role: 'system', content: dfyLlmSystemPrompt(tl) },
+          { role: 'system', content: dfyLlmSystemPrompt(tl, voice) },
           { role: 'user', content: text },
         ],
         temperature: 0.2,
@@ -235,7 +239,7 @@ async function dfyGroqAttempt(key, text, tl, timeoutMs) {
     clearTimeout(t);
   }
 }
-async function dfyGeminiAttempt(key, text, tl, timeoutMs) {
+async function dfyGeminiAttempt(key, text, tl, timeoutMs, voice) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -247,7 +251,7 @@ async function dfyGeminiAttempt(key, text, tl, timeoutMs) {
         signal: ctl.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: dfyLlmSystemPrompt(tl) }] },
+          systemInstruction: { parts: [{ text: dfyLlmSystemPrompt(tl, voice) }] },
           contents: [{ role: 'user', parts: [{ text }] }],
           generationConfig: {
             maxOutputTokens: Math.min(1200, Math.max(512, text.length * 4)),
@@ -305,7 +309,7 @@ async function dfyLlmTranslate(msg) {
       return !(s2.cooldownUntil > Date.now());
     });
     const timeoutMs = Math.min(hasNext ? 2000 : 2500, remaining);
-    const r = await DFY_LLM_ATTEMPTS[name](keys[name], text, tl, timeoutMs);
+    const r = await DFY_LLM_ATTEMPTS[name](keys[name], text, tl, timeoutMs, !!msg.voice);
     if (r.ok) {
       if (state[name]) { delete state[name]; stateDirty = true; }
       if (stateDirty) await dfySaveLlmState(state);
@@ -334,7 +338,7 @@ async function dfyGroqTranslate(msg) {
   if (!keys.groq) return { ok: false, status: 0, error: 'no-key' };
   const text = String(msg.text || '').slice(0, 4000);
   if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
-  return dfyGroqAttempt(keys.groq, text, String(msg.tl || 'zh-CN'), 2500);
+  return dfyGroqAttempt(keys.groq, text, String(msg.tl || 'zh-CN'), 2500, !!msg.voice);
 }
 async function dfyLlmStatus() {
   const { keys, state } = await dfyLoadLlmKeysAndState();

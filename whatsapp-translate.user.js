@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.6.4
+// @version      5.6.5
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；语音输入说中文填入（Chrome扩展版已保存Groq Key走Whisper大模型，无Key/油猴版回退浏览器识别）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,11 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.6.4（大肥鱼）
+// WhatsApp 翻译助手 v5.6.5（大肥鱼）
+// v5.6.5：修语音串话与转写错译——缓存改音频哈希+消息ID双键、旧语音缓存作废；
+// 抓取只认本次点击后新建/播放的捕获且时长容差收紧，气泡时长不再误读时间戳；
+// 语音转写先纠同音错词再翻（大模型带ASR纠错提示），助手低置信标「听不清/不确定」
+// 不编造。
 // v5.6.4：修长消息只翻最后一句——多段自动回复每段一个正文节点，旧版只取
 // 最后一个可译节点（STOLYAR.KG 只译出「城市或地区」）。现 copyable-text
 // 正文容器整条结构化抽取，多段/列表/链接/电话全拼全译，换行保留。
@@ -160,7 +164,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.4';
+  const DFY_VERSION = '5.6.5';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -3008,7 +3012,7 @@
   function dfyRefreshTranslations() {
     // Key 刚填上/换掉：清掉免费链路旧译文与已插入气泡，按新链路重译可见消息
     for (const k of [...cache.keys()]) {
-      if (k.startsWith('v563:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
+      if (k.startsWith('v565:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
     }
     persistCache();
     document.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
@@ -3032,7 +3036,7 @@
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
         const hadFree = [...cache.keys()].some(
-          (k) => k.startsWith('v563:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
+          (k) => k.startsWith('v565:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
         dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
         dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
         dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
@@ -3095,14 +3099,14 @@
       waiter.resolve(true);
     }
   }
-  async function viaLlm(text, sl, tl) {
+  async function viaLlm(text, sl, tl, voice) {
     if (!dfyLlmEnabled) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return null;
     if (!await dfyLlmAcquire()) return null;
     try {
       // 后台总预算约 4.6 秒（Groq 2 秒切 Gemini 2.5 秒），这里 5 秒兜底
       const r = await Promise.race([
-        chrome.runtime.sendMessage({ type: 'dfy-llm-translate', text, sl, tl }),
+        chrome.runtime.sendMessage({ type: 'dfy-llm-translate', text, sl, tl, voice: !!voice }),
         new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
       ]);
       if (!r || !r.ok || !r.text) return null;
@@ -3114,7 +3118,7 @@
     }
   }
 
-  async function translateNatural(text, sl, tl) {
+  async function translateNatural(text, sl, tl, opts) {
     const original = String(text || '').trim();
     const phrase = (sl === 'zh-CN' || sl === 'zh') &&
       DFY_PHRASE_TRANSLATIONS[original] && DFY_PHRASE_TRANSLATIONS[original][tl];
@@ -3123,7 +3127,7 @@
     // 大模型优先（填了 Key 才走）：自然度明显更好；关键信息校验不过就回退，
     // 宁可走免费链路也不能把价格/型号/尺寸译错。
     if (dfyLlmEnabled) {
-      const raw = await viaLlm(original, sl, tl);
+      const raw = await viaLlm(original, sl, tl, opts && opts.voice);
       if (raw) {
         const out = normalizeZh(polishTranslation(raw, original, sl, tl));
         if (out && preservesCritical(original, out) &&
@@ -3173,18 +3177,18 @@
     return { text: normalizeZh(out), llm: false };
   }
 
-  function translate(text, sl, tl) {
+  function translate(text, sl, tl, opts) {
     // 缓存按引擎分开：填了 Key 后不吃免费链路旧译文；大模型失败回退出的
     // 免费译文只存 free 档，下次仍会先试大模型，不被一次限流锁死。
     const mode = dfyLlmEnabled ? 'llm' : 'free';
-    const key = 'v563:' + mode + ':' + sl + '>' + tl + ':' + hashOf(text);
+    const key = 'v565:' + mode + ':' + sl + '>' + tl + ':' + ((opts && opts.voice) ? 'voice:' : '') + hashOf(text);
     if (cache.has(key)) return Promise.resolve(cache.get(key));
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
-      const r = await translateNatural(text, sl, tl);
-      const storeKey = 'v563:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + hashOf(text);
+      const r = await translateNatural(text, sl, tl, opts);
+      const storeKey = 'v565:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + ((opts && opts.voice) ? 'voice:' : '') + hashOf(text);
       cache.set(storeKey, r.text); persistCache();
       return r.text;
     })();
@@ -3197,9 +3201,9 @@
     return job;
   }
   const cachedZh = (text) => (dfyLlmEnabled
-    ? cache.get('v563:llm:auto>zh-CN:' + hashOf(text))
-    : cache.get('v563:free:auto>zh-CN:' + hashOf(text)) ||
-      cache.get('v563:llm:auto>zh-CN:' + hashOf(text)));
+    ? cache.get('v565:llm:auto>zh-CN:' + hashOf(text))
+    : cache.get('v565:free:auto>zh-CN:' + hashOf(text)) ||
+      cache.get('v565:llm:auto>zh-CN:' + hashOf(text)));
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -3707,8 +3711,11 @@
       const mx = parseFloat(slider.getAttribute('aria-valuemax') || slider.getAttribute('max'));
       if (mx > 0 && mx < 3600) return mx;
     }
-    const m = (row.innerText || '').match(/\b(\d{1,2}):([0-5]\d)\b/);
-    return m ? (+m[1]) * 60 + (+m[2]) : 0;
+    // 气泡里同时有语音时长(0:02)和发送时间(22:54)，误读时间戳会让时长校验失效串话；
+    // 取所有 mm:ss 里最小的一个（语音时长通常远小于时钟时间）
+    const ms = [...(row.innerText || '').matchAll(/\b(\d{1,2}):([0-5]\d)\b/g)]
+      .map((m) => (+m[1]) * 60 + (+m[2])).filter((v) => v > 0);
+    return ms.length ? Math.min(...ms) : 0;
   }
   function messageIdOf(row) {
     const els = [row, row.closest && row.closest('[data-id]'),
@@ -3719,15 +3726,24 @@
   // v3.3.1 防串话：只认本次点击之后新建、或被本次点击播放的捕获；
   // 旧版“最近10分钟最新一条”会让所有气泡拿到同一段音频。时长已知且对不上直接排除，
   // 时长未知先拿来用 blob 元数据时长校验（grabAudioBlob 里），对不上拉黑继续等。
-  function pickCapture(captures, wantDur, clickAt, excludeIds) {
+  function pickCapture(captures, wantDur, clickAt, excludeIds, before) {
     if (!captures || !captures.length) return null;
+    // v5.6.5 防串话：只认本次点击之后新建、或 lastPlay 在点击之后刷新的捕获。
+    // before 是点击前快照(id->lastPlay)：旧捕获没被本次点击播放过一律不拿，
+    // 旧版 >=clickAt-50 + 取最早，会把上一条刚播过的音频再拿给下一条。
     const pool = captures
-      .filter((c) => Math.max(c.time || 0, c.lastPlay || 0) >= clickAt - 50)
+      .filter((c) => {
+        const ev = Math.max(c.time || 0, c.lastPlay || 0);
+        if (ev < clickAt) return false;
+        if (before && before.has(c.id) && (c.lastPlay || 0) <= (before.get(c.id) || 0) &&
+            (c.time || 0) < clickAt) return false;
+        return true;
+      })
       .filter((c) => !excludeIds || !excludeIds.has(c.id))
-      .sort((a, b) => Math.max(a.time, a.lastPlay || 0) - Math.max(b.time, b.lastPlay || 0));
+      .sort((a, b) => Math.max(b.time, b.lastPlay || 0) - Math.max(a.time, a.lastPlay || 0));
     if (!pool.length) return null;
     if (wantDur) {
-      const tol = Math.max(1.6, wantDur * 0.2);
+      const tol = Math.max(0.9, wantDur * 0.15);
       const match = pool.find((c) => c.duration && Math.abs(c.duration - wantDur) <= tol);
       if (match) return match;
       const unknown = pool.find((c) => !c.duration);
@@ -3759,7 +3775,7 @@
     if (!wantDur) return true;
     const d = await blobDurationSec(blob);
     if (!d) return true; // 元数据读不出时长时靠“点击后捕获+串行队列”保证归属
-    return Math.abs(d - wantDur) <= Math.max(1.6, wantDur * 0.2);
+    return Math.abs(d - wantDur) <= Math.max(0.9, wantDur * 0.15);
   }
   function b64ToBlob(b64, type) {
     const bin = atob(b64);
@@ -3786,6 +3802,9 @@
     }
     // v4.9.1 静默：先武装页面钩子静音窗口，再点播放——抓音频不出声。
     await dfyHookRequest('armSilent', { ms: 9000 }, 600);
+    const beforeList = await dfyHookRequest('list', null, 300);
+    const before = new Map(((beforeList && beforeList.captures) || [])
+      .map((c) => [c.id, c.lastPlay || 0]));
     const clickAt = Date.now();
     playBtn.click(); // 只点这一条气泡的播放（已被钩子静音）
     const rejected = new Set();
@@ -3796,13 +3815,13 @@
     for (let i = 0; i < 40 && !blob && Date.now() - clickAt < 4500; i++) {
       if (i > 0) await waitCaptureEvent(40);
       const list = await dfyHookRequest('list', null, 300);
-      const cap = pickCapture(list && list.captures, wantDur, clickAt, rejected);
+      const cap = pickCapture(list && list.captures, wantDur, clickAt, rejected, before);
       if (cap) {
         const b = await blobFromCapture(cap).catch(() => null);
         if (b && b.size > 1024) {
           // 捕获时长已与气泡对上（pickCapture 校验过）就不再读 blob 元数据，省一次等待
           const knownOk = cap.duration && wantDur &&
-            Math.abs(cap.duration - wantDur) <= Math.max(1.6, wantDur * 0.2);
+            Math.abs(cap.duration - wantDur) <= Math.max(0.9, wantDur * 0.15);
           if (knownOk || await durationMatches(b, wantDur)) blob = b;
           else rejected.add(cap.id); // 时长对不上=不是这条，拉黑继续等
         } else rejected.add(cap.id);
@@ -3936,7 +3955,8 @@
   const releaseSlot = () => { const w = transcribeWaiters.shift(); if (w) w(); else transcribeSlots++; };
   const voiceCache = new Map();
   try { sessionStorage.removeItem('dfyVoiceCacheV32'); } catch (e) { /* 清旧串话缓存 */ }
-  try { Object.entries(JSON.parse(sessionStorage.getItem('dfyVoiceCacheV331') || '{}')).slice(-100)
+  try { sessionStorage.removeItem('dfyVoiceCacheV331'); } catch (e) { /* v5.6.5 旧缓存只认消息ID会串话，作废 */ }
+  try { Object.entries(JSON.parse(sessionStorage.getItem('dfyVoiceCacheV565') || '{}')).slice(-100)
     .forEach(([k, v]) => voiceCache.set(k, v)); } catch (e) { /* ignore */ }
   async function voiceKey(blob) {
     try {
@@ -3945,13 +3965,33 @@
     } catch (e) { return null; } // 哈希失败就不缓存，绝不用大小当键（会撞）
   }
   function saveVoiceCache() {
-    try { sessionStorage.setItem('dfyVoiceCacheV331',
+    try { sessionStorage.setItem('dfyVoiceCacheV565',
       JSON.stringify(Object.fromEntries([...voiceCache].slice(-100)))); } catch (e) { /* ignore */ }
   }
   function setVoiceOut(out, text, compact) {
     out.textContent = text;
     out.classList.toggle('dfy-compact', !!compact);
     if (compact) out.title = text;
+  }
+  // v5.6.5 语音转写同音错词纠正（只修明确的 ASR 误听，不猜不确定词）：
+  // 如俄语 большинку（不存在的词）是 большинство/большое количество 误听。
+  function fixAsrText(text, lang) {
+    let t = String(text || '').trim();
+    if (/^(ru|uk|kk|ky|tg)$/.test(lang || '')) {
+      const pairs = [
+        ['большинку', 'большинство'], ['большинства', 'большинства'],
+        ['производителем и т.д.', 'производителем и т. д.'],
+        ['кодидовой', 'кодовой'], ['украдить', 'указать'],
+        ['цузей', ''], ['Китае в вас', 'В Китае у вас'],
+        ['как угодно', 'как угодно'],
+      ];
+      for (const [wrong, right] of pairs) {
+        if (!wrong || wrong === right) continue;
+        t = t.replace(new RegExp('(?<![\\p{L}])' + wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}])', 'giu'), right);
+      }
+      t = t.replace(/\s{2,}/g, ' ').replace(/\s+([,.!?;:])/g, '$1').trim();
+    }
+    return t;
   }
   async function transcribeVoice(entry, auto) {
     const { row, btn, label: btnLabel, out, playBtn } = entry;
@@ -3986,8 +4026,9 @@
     }
     try {
       const mid = messageIdOf(row);
-      const sha = mid === 'noid' ? await voiceKey(blob) : null;
-      const key = mid !== 'noid' ? 'mid:' + mid : (sha ? 'sha:' + sha : null);
+      // v5.6.5：缓存键必须含音频哈希——只认消息ID时抓错音频/ID复用会串成同一条译文
+      const sha = await voiceKey(blob);
+      const key = sha ? 'sha:' + sha + '|mid:' + mid : null;
       let hit = key ? voiceCache.get(key) : null;
       if (!hit) {
         stage('排队转写…');
@@ -3998,12 +4039,15 @@
         try { data = await helperRequest('transcribe', blob, false, hint); } finally { releaseSlot(); }
         if (!data.text) throw new Error('empty transcript');
         stage('翻译中…');
-        const zh = data.zh || await translate(data.text, data.lang || hint, 'zh-CN');
-        hit = { text: data.text, zh };
+        const fixed = fixAsrText(data.text, data.lang || hint);
+        const zh = data.zh || await translate(fixed, data.lang || hint, 'zh-CN', { voice: true });
+        hit = { text: fixed, zh, uncertain: !!data.uncertain };
         if (key) { voiceCache.set(key, hit); saveVoiceCache(); }
       }
       done();
-      setVoiceOut(out, '原文：' + hit.text + '\n译：' + hit.zh, false);
+      setVoiceOut(out, hit.uncertain
+        ? '原文（听不清/不确定，仅供参考）：' + hit.text + '\n译（不确定）：' + hit.zh
+        : '原文：' + hit.text + '\n译：' + hit.zh, false);
       wrap.dataset.dfyVoiceState = 'done';
       btnLabel.textContent = '译语音 ✓'; btn.disabled = false;
     } catch (e) {

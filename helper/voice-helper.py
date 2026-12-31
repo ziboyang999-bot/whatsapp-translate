@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 
-VERSION = "5.6.4"
+VERSION = "5.6.5"
 _CPU = os.cpu_count() or 4
 # 实测(慢速4核VM,真实语音9/19/32秒)：base+俄文提示+VAD 1.2-1.4s；small+自动识别 5.6-10s
 MODEL_NAME = os.environ.get("DFY_WHISPER_MODEL") or "base"  # v4.6.0 默认 base：small 实测慢3倍，目标总耗时3-5秒
@@ -206,8 +206,9 @@ def _run_transcribe(audio, language):
     kw = {}
     if language in _PROMPT_LANGS or language is None:
         kw["initial_prompt"] = INITIAL_PROMPT
+    # v5.6.5：beam1 转写错词多（большинку/кодидовой），改 beam5 择优，base 模型仍够快
     segs, info = model().transcribe(
-        audio, beam_size=1, best_of=1, temperature=0,
+        audio, beam_size=5, best_of=5, temperature=0,
         language=language,  # 所选语种直转；None=自动识别（慢一倍，只作兜底）
         vad_filter=True,
         vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 200},
@@ -219,7 +220,8 @@ def _run_transcribe(audio, language):
                for s in seg_list) / dur if seg_list else -9.0
     nospeech = sum(s.no_speech_prob * max(0.1, (s.end or 0) - (s.start or 0))
                    for s in seg_list) / dur if seg_list else 1.0
-    return text, info.language, logp, nospeech
+    comp = max((getattr(s, "compression_ratio", 0) or 0) for s in seg_list) if seg_list else 0
+    return text, info.language, logp, nospeech, comp
 
 def transcribe_audio(data, hint):
     """返回 (result, decode_ms, transcribe_ms)。hint 为扩展所选语种；
@@ -229,15 +231,19 @@ def transcribe_audio(data, hint):
     decode_ms = int((time.time() - t0) * 1000)
     t1 = time.time()
     language = hint if hint in _LANGS else None
-    text, lang, logp, nospeech = _run_transcribe(audio, language)
+    text, lang, logp, nospeech, comp = _run_transcribe(audio, language)
     fallback = False
-    if language and (not text or logp < -1.05 or nospeech > 0.65):
-        text2, lang2, logp2, _ = _run_transcribe(audio, None)
+    # 低置信（听不清/语种对不上）自动识别重跑一次择优；仍低置信标 uncertain，
+    # 前端明示「听不清/不确定」不把猜的当准的
+    if not text or logp < -0.85 or nospeech > 0.5 or comp > 2.4:
+        text2, lang2, logp2, nospeech2, comp2 = _run_transcribe(audio, None)
         if text2 and (not text or logp2 > logp):
-            text, lang, fallback = text2, lang2, True
+            text, lang, logp, nospeech, comp, fallback = text2, lang2, logp2, nospeech2, comp2, True
+    uncertain = bool(not text or logp < -0.85 or nospeech > 0.5 or comp > 2.4)
     ms = int((time.time() - t1) * 1000)
     return ({"text": text, "lang": lang, "hint": language or "auto",
-             "fallback": fallback}, decode_ms, ms)
+             "fallback": fallback, "uncertain": uncertain,
+             "confidence": round(float(logp), 3)}, decode_ms, ms)
 
 # ---------- v3.8 自动更新 ----------
 # 原理：读同目录 update-source.json 里的 manifest_url（一个固定网址的 version.json）。
@@ -1172,7 +1178,7 @@ class H(BaseHTTPRequestHandler):
         hint = (qs.get("lang") or [self.headers.get("X-DFY-Language") or ""])[0].strip().lower()
         if hint == "zh-cn":
             hint = "zh"
-        key = hashlib.sha256(data).hexdigest() + ":" + (hint or "auto")
+        key = hashlib.sha256(data).hexdigest() + ":" + (hint or "auto") + ":" + VERSION + ":" + MODEL_NAME
         with _cache_lock:
             hit = _cache.get(key)
             if hit: _cache.move_to_end(key)
