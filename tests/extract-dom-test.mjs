@@ -89,4 +89,49 @@ const fallback = row('<div class="copyable-text"><span dir="auto">Нужна ц�
 assert.equal(extractText(fallback).text, 'Нужна цена');
 console.log('TRANSLATE copyable fallback');
 
-console.log(`PASS extract DOM ${skipCases.length + mixed.length + 3} 组`);
+// v5.6.4 长消息多段：每段一个 selectable-text，必须整条拼全（旧版只取
+// 最后一个可译节点，只译出「город или район」）。链接电话原样保留。
+const stolyarParts = [
+  'Здравствуйте!',
+  'Спасибо за обращение в компанию STOLYAR.KG.',
+  'Мы занимаемся изготовлением и установкой дверей в Бишкеке.',
+  'Чтобы сделать предварительный расчёт, отправьте пожалуйста:',
+  '• фото проёма',
+  '• размеры (ширина × высота)',
+  '• город или район',
+  'После этого мы рассчитаем стоимость и предложим варианты.',
+  'Подробнее о нашей работе можно посмотреть на сайте: https://stolyar.kg',
+  'Наш телефон: +996 550 622 788',
+];
+const stolyarRow = row(
+  '<div class="copyable-text" data-pre-plain-text="[10:00] STOLYAR: ">' +
+  stolyarParts.map((p) => `<span class="selectable-text"><span dir="ltr">${p}</span></span>`).join('<br>') +
+  '</div>' + ui + '<span>10:00</span>');
+const stolyarFound = extractText(stolyarRow);
+assert.equal(stolyarFound.text, stolyarParts.join('\n'), 'STOLYAR 多段必须整条抽全');
+assert.ok(stolyarFound.text.includes('https://stolyar.kg'), '链接保留');
+assert.ok(stolyarFound.text.includes('+996 550 622 788'), '电话保留');
+assert.equal(skipText(stolyarFound.text), false, '长消息应翻译');
+console.log('TRANSLATE STOLYAR 长消息整条', stolyarFound.text.length, '字');
+
+// 单容器 <br>+列表+链接结构也整条保留换行
+const structured = row(
+  '<div class="copyable-text"><span class="selectable-text"><span dir="ltr">' +
+  'Здравствуйте!<br>Отправьте:<ul><li>фото проёма</li><li>город или район</li></ul>' +
+  'Сайт: <a href="https://stolyar.kg">https://stolyar.kg</a><br>Тел: +996 550 622 788' +
+  '</span></span></div>' + ui);
+const structuredText = extractText(structured).text;
+for (const part of ['Здравствуйте!', 'фото проёма', 'город или район', 'https://stolyar.kg', '+996 550 622 788']) {
+  assert.ok(structuredText.includes(part), `structured 缺: ${part}`);
+}
+assert.ok(structuredText.includes('\n'), 'structured 保留换行');
+console.log('TRANSLATE structured br/li/a 整条');
+
+// 普通短句与吨位句不回归
+assert.equal(extractText(row(msg('Сколько стоит дверь?'))).text, 'Сколько стоит дверь?');
+const tonnage = extractText(row(msg('На это тонаж не позволяет')));
+assert.equal(tonnage.text, 'На это тонаж не позволяет');
+assert.equal(skipText(tonnage.text), false);
+console.log('TRANSLATE 短句+吨位句');
+
+console.log(`PASS extract DOM ${skipCases.length + mixed.length + 6} 组`);

@@ -68,4 +68,4 @@ assert.equal(bar.classList.contains('dfy-collapsed'),false,'keyboard click expan
 btn.dispatchEvent(pe('click',700,700));
 assert.equal(bar.classList.contains('dfy-collapsed'),true,'click collapses');
 assert.equal(bar.style.left,'880px');
-console.log('ALL PASS jsdom 真DOM链路 v5.6.3');
+console.log('ALL PASS jsdom 真DOM链路 v5.6.4');

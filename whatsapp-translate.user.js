@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.6.3
+// @version      5.6.4
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；语音输入说中文填入（Chrome扩展版已保存Groq Key走Whisper大模型，无Key/油猴版回退浏览器识别）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,10 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.6.3（大肥鱼）
+// WhatsApp 翻译助手 v5.6.4（大肥鱼）
+// v5.6.4：修长消息只翻最后一句——多段自动回复每段一个正文节点，旧版只取
+// 最后一个可译节点（STOLYAR.KG 只译出「城市或地区」）。现 copyable-text
+// 正文容器整条结构化抽取，多段/列表/链接/电话全拼全译，换行保留。
 // v5.6.3：修悬浮球打不开——v5.6.2 在外框上 setPointerCapture，真机 Chrome
 // 把随后的 click 改发给外框，球按钮的 onclick 收不到。现去掉外框捕获，
 // 短按松手(pointerup 未超拖动阈值)直接展开，不依赖 click 到达按钮；
@@ -157,7 +160,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.3';
+  const DFY_VERSION = '5.6.4';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -3279,9 +3282,36 @@
     !s || s.length < 2 || /^\d{1,2}:\d{2}(\s?[AP]M)?$/i.test(s) ||
     /^\d+:\d{2}$/.test(s) || /^[\d\s.,:%+\-/()]+$/.test(s);
 
-  // 从气泡里抽正文：selectable-text -> copyable-text 内的 span[dir] -> 最长文本节点
+  // 从气泡里抽正文：copyable-text 正文容器整条结构化抽取（多段/列表/链接/
+  // 电话全保留）-> selectable-text 全部拼接 -> span[dir] 全部拼接。
+  // v5.6.4 修长消息只翻最后一句：旧版 pick() 在多个正文节点里只取最后一个
+  // 可译节点，STOLYAR.KG 多段自动回复每段一个 selectable-text，结果只译了
+  // 列表最后一项「город или район」，链接/电话又被判 junk 跳过。
   const inQuote = (el) => !!(el.closest &&
     el.closest('[data-testid*="quoted" i],[data-testid*="quote" i],.quoted-mention'));
+  // 结构化抽文本：<br>/块级元素转换行，列表项保留，链接电话原样。
+  function structuredText(el) {
+    let out = '';
+    const walk = (node) => {
+      node.childNodes.forEach((child) => {
+        if (child.nodeType === 3) { out += child.textContent; return; }
+        if (child.nodeType !== 1) return;
+        const tag = child.tagName;
+        if (tag === 'BR') { out += '\n'; return; }
+        if (tag === 'IMG') {
+          const alt = child.getAttribute && child.getAttribute('alt');
+          if (alt && /\p{L}/u.test(alt) && alt.length <= 8) out += alt; // emoji alt
+          return;
+        }
+        const block = /^(DIV|P|LI|UL|OL|BLOCKQUOTE|TR)$/.test(tag);
+        if (block && out && !out.endsWith('\n')) out += '\n';
+        walk(child);
+        if (block && !out.endsWith('\n')) out += '\n';
+      });
+    };
+    walk(el);
+    return out;
+  }
   function extractText(row) {
     // 只认 WhatsApp 消息正文节点（selectable-text / copyable-text），绝不全行
     // 兜底抓文本：纯手机号被判 junk 后旧版会继续扫整行，把别家扩展注入的
@@ -3300,23 +3330,33 @@
       if (/^(译|译文)\s*[:：]/.test(t) && n.children.length === 0) n.remove();
     });
 
-    const pick = (candidates) => {
-      const clean = candidates.map(cleanText).filter(Boolean);
+    // 全部正文节点按顺序拼成整条，绝不只取最后一段。嵌套节点只留最外层
+    // 防重复，相邻完全相同段去重（虚拟列表重渲染偶有双份）。
+    const joinAll = (candidates) => {
+      const clean = candidates.map(cleanText).filter(Boolean)
+        .filter((t, i, a) => i === 0 || t !== a[i - 1]);
       if (!clean.length) return null;
-      const translatable = clean.filter((t) => !isJunk(t) && hasTranslatableText(t));
-      // 多个正文节点时取最后一个：引用框已排除，正文在引用/链接预览之后。
-      return { text: translatable.length ? translatable[translatable.length - 1] : clean[clean.length - 1] };
+      return { text: clean.join('\n') };
     };
+    const outermost = (els) => els.filter((el) =>
+      !els.some((o) => o !== el && o.contains && o.contains(el)));
 
-    const selectable = [...clone.querySelectorAll('span.selectable-text, .selectable-text')]
-      .filter((el) => !inQuote(el))
-      .map((el) => el.textContent);
-    if (selectable.length) return pick(selectable);
+    // 首选 copyable-text 正文容器：整条消息都在里面，多段/列表/链接/电话
+    // 一次抽全。引用框内的排除；多个容器（每段一个）按顺序全拼。
+    const boxes = outermost([...clone.querySelectorAll('.copyable-text')]
+      .filter((el) => !inQuote(el)));
+    if (boxes.length) {
+      const found = joinAll(boxes.map(structuredText));
+      if (found) return found;
+    }
 
-    const copyableSpans = [...clone.querySelectorAll('.copyable-text span[dir]')]
-      .filter((el) => !inQuote(el))
-      .map((el) => el.textContent);
-    if (copyableSpans.length) return pick(copyableSpans);
+    const selectable = outermost([...clone.querySelectorAll('span.selectable-text, .selectable-text')]
+      .filter((el) => !inQuote(el)));
+    if (selectable.length) return joinAll(selectable.map(structuredText));
+
+    const copyableSpans = outermost([...clone.querySelectorAll('.copyable-text span[dir]')]
+      .filter((el) => !inQuote(el)));
+    if (copyableSpans.length) return joinAll(copyableSpans.map(structuredText));
 
     // 最后兜底也只在 copyable-text 正文容器内找文本节点，不扫整行 UI。
     const candidates = [];
@@ -3330,7 +3370,7 @@
         candidates.push(node.textContent);
       }
     });
-    return pick(candidates);
+    return joinAll(candidates);
   }
   function insertAnchor(row) {
     // 带引用回复时第一个 selectable-text 在引用框里，译文挂进去会被引用区截断/隐藏

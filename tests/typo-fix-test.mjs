@@ -135,4 +135,4 @@ for (const needle of ['eshik/narx', 'есік/баға', 'эшик/баа', 'д�
   assert.ok(bg.includes(needle), 'prompt missing lang terms: ' + needle);
 }
 console.log('PASS 提示词16语种术语');
-console.log('ALL PASS typo-fix 16语种 v5.6.3');
+console.log('ALL PASS typo-fix 16语种 v5.6.4');

@@ -37,7 +37,7 @@ assert(content.includes('inset 0 -1px 0 rgba(190,215,245,.34)'), 'bottom transmi
 assert(!/rainbow|conic-gradient/.test(content.slice(content.indexOf('v5.5.1 玻璃厚度'), content.indexOf('v5.2 客户卡面板'))), 'no rainbow');
 console.log('PASS glass fixed-max + thick');
 // 版本同步 + user.js 同源
-assert(content.includes("const DFY_VERSION = '5.6.3'"));
-assert(userjs.includes('@version      5.6.3'));
+assert(content.includes("const DFY_VERSION = '5.6.4'"));
+assert(userjs.includes('@version      5.6.4'));
 assert.equal(userjs.split('\n').slice(11).join('\n'), content, 'user.js body must equal content.js');
 console.log('PASS version + userscript sync');
