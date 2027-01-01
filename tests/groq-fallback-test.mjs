@@ -83,7 +83,7 @@ cache.clear(); groqCalls = 0; googleCalls = 0;
 assert.match(await translate(SRC, 'auto', 'zh-CN'), /GOOGLE-FALLBACK/);
 assert.equal(groqCalls, 0); assert.ok(googleCalls > 0);
 console.log('PASS no-key free chain');
-// 7b) v5.6.8 免费译文未锁定：填了 Key 后自动升级替换并锁定
+// 7b) v5.6.9 免费译文未锁定：填了 Key 后自动升级替换并锁定
 assert.equal(dfyUpgradeState.size, 1, 'free result scheduled for upgrade');
 dfySetGroqEnabled(true, false); groqCalls = 0;
 groqBehavior = async () => ({ ok: true, text: 'LLM: нужно 200 дверей, замок турецкий' });

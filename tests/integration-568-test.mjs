@@ -88,9 +88,9 @@ cache.clear(); llmMsgs = [];
 llmBehavior = async () => ({ ok: true, text: '需要200樘门另加50', provider: 'groq' });
 let meta = await T.translateWithMeta('Нам надо 200 дверей пожалуйста',
   'auto', 'zh-CN', { inbound: true });
-assert.equal(meta.locked, false); assert.match(meta.text, /数字核对未过/);
+assert.equal(meta.locked, false); assert.doesNotMatch(meta.text, /未锁定|数字核对未过/);
 assert.equal(llmMsgs.length, 2, '重译一次'); assert.equal(cache.size, 0);
-pass('5 数字不一致重译一次仍不一致未锁定');
+pass('5 数字不一致重译一次仍不锁、显示无小字');
 // 出站数字核对且文本不带小字
 llmBehavior = async () => ({ ok: true, text: 'Нужно 200 дверей и ещё 50', provider: 'groq' });
 meta = await T.translateWithMeta('需要200樘门', 'zh-CN', 'ru', {});
@@ -102,7 +102,7 @@ T.dfySetLlmEnabled('groq', false, false);
 cache.clear(); googleQ = [];
 meta = await T.translateWithMeta('Хорошо пришлите каталог 200',
   'auto', 'zh-CN', { inbound: true });
-assert.equal(meta.locked, false); assert.match(meta.text, /免费翻译.*自动升级/);
+assert.equal(meta.locked, false); assert.doesNotMatch(meta.text, /未锁定|免费翻译/);
 assert.equal(cache.size, 0, '免费不进长久缓存');
 assert.equal(T.dfyUpgradeState.size, 1);
 const st = [...T.dfyUpgradeState.values()][0];
@@ -114,7 +114,7 @@ await T.dfyKickUpgrades();
 assert.equal(T.dfyUpgradeState.size, 0);
 assert.match(await T.translate('Хорошо пришлите каталог 200', 'auto', 'zh-CN',
   { inbound: true }), /请发目录/);
-pass('6 免费未锁定、大模型可用自动升级锁定');
+pass('6 免费不锁无小字、大模型可用自动升级锁定');
 
 // 2 免费链路纠正记忆占位保护
 T.dfySetLlmEnabled('groq', false, false);

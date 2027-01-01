@@ -35,7 +35,7 @@ assert.match(content,/const key = sha \? 'sha:' \+ sha : null;/); // v5.6.6 键�
 assert.match(content,/removeItem\('dfyVoiceCacheV331'\)/);
 assert.match(content,/dfyVoiceCacheV566/); assert.match(content,/dfyVoiceCacheV565/); // 旧缓存迁移来源保留
 // 8 不确定标示 + LLM ASR提示 + helper beam5/uncertain
-assert.match(content,/听不清\/不确定/);
+assert.doesNotMatch(content,/原文（听不清|译（不确定）/); assert.match(content,/dfyDisplayZh\(hit\.displayZh/);
 assert.match(bg,/speech-recognition transcript/); assert.match(bg,/听不清/);
 assert.match(helper,/beam_size=5/); assert.match(helper,/"uncertain": uncertain/);
 assert.match(helper,/VERSION \+ ":" \+ MODEL_NAME|":" \+ VERSION/);

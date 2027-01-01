@@ -189,14 +189,14 @@ assert.ok(!googleUrls.join(' ').includes('SECRET'), 'free chain must not carry c
 T.dfySetLlmEnabled('groq', true, false); T.dfySetLlmEnabled('gemini', true, false);
 pass('免费链路不带上下文');
 
-// 难句回译不过：重译一次仍不过 -> 未锁定不进长久缓存，标小字
+// 难句回译不过：重译一次仍不过 -> 不锁不进长久缓存，显示无小字
 cache.clear(); llmMsgs = [];
 llmBehavior = async () => ({ ok: true, text: '需要200樘门2050x960', provider: 'groq' });
 backBehavior = async () => ({ ok: true, checked: true, same: false });
 const HARD = 'Нам надо 200 штук размер 2050x960 замок турецкий цена хорошая';
 const meta = await T.translateWithMeta(HARD, 'auto', 'zh-CN', { inbound: true, context: [] });
 assert.equal(meta.locked, false);
-assert.match(meta.text, /未锁定：回译校验未过/);
+assert.doesNotMatch(meta.text, /未锁定|回译校验未过/);
 assert.equal(cache.size, 0, '回译未过不进长久缓存');
 assert.equal(llmMsgs.length, 2, '重译一次');
 assert.equal(llmMsgs[1].retry, true);

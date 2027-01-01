@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.6.8
+// @version      5.6.9
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；语音输入说中文填入（Chrome扩展版已保存Groq Key走Whisper大模型，无Key/油猴版回退浏览器识别）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,12 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.6.8（大肥鱼）
+// WhatsApp 翻译助手 v5.6.9（大肥鱼）
+// v5.6.9 只简化显示（杨总：太复杂，就给最准确的一个）：文字/语音只显示
+// 最终译文一版，不显示未锁定/来源/置信度小字，语音不显示原文行，听不清
+// 只句末加？；重译按钮默认隐藏，悬停/点译文块才出现。后台准确度管线
+// （上下文6条/纠正记忆/术语/难句回译/数字核对/免费自动升级/温度0/
+// 长久缓存锁定）全保留不动。
 // v5.6.8 七项整合改善（一次定版不分多版）：1)上下文加深最近约6条；
 // 2)个人纠正记忆（设置「原文=固定译法」存本机优先内置术语）；3)语音转写
 // 门业词提示+同音错词扩充、低置信不锁定；4)俚语缩写混语+人名地名不乱译；
@@ -178,7 +183,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.8';
+  const DFY_VERSION = '5.6.9';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -604,16 +609,14 @@
     background:rgba(0,0,0,.045);
     border-color:rgba(0,0,0,.07);
   }
-  .dfy-translation .dfy-chip{
-    display:inline-block; vertical-align:1px; margin-right:7px; padding:1px 8px;
-    border-radius:999px; color:inherit;
-    background:rgba(127,127,127,.24);
-    font-size:10px; font-weight:600; line-height:1.6; letter-spacing:.5px;
-  }
   .dfy-voice-wrap{ margin:6px 8px 2px; animation:dfyFadeIn .22s ease-out; }
   .dfy-retranslate{ display:inline-block; vertical-align:1px; margin-left:8px; padding:0 7px;
     border:1px solid rgba(127,127,127,.35); border-radius:999px; background:transparent;
-    color:inherit; opacity:.65; font-size:10px; line-height:1.7; cursor:pointer; }
+    color:inherit; opacity:0; pointer-events:none; font-size:10px; line-height:1.7; cursor:pointer;
+    transition:opacity .15s ease; }
+  .dfy-translation:hover .dfy-retranslate,.dfy-voice-wrap:hover .dfy-retranslate,
+  .dfy-translation.dfy-show-redo .dfy-retranslate,.dfy-voice-wrap.dfy-show-redo .dfy-retranslate,
+  .dfy-retranslate:focus-visible{ opacity:.65; pointer-events:auto; }
   .dfy-retranslate:hover{ opacity:1; background:rgba(127,127,127,.18); }
   .dfy-retranslate:disabled{ opacity:.4; cursor:default; }
   #dfy-toolbar .dfy-gloss-list{ margin-top:6px; display:flex; flex-direction:column; gap:4px; }
@@ -3357,11 +3360,14 @@
     return normalizeZh(out);
   }
 
+  // v5.6.9 显示简化：只给最准确的一个译文。locked 状态只在后台管缓存/
+  // 自动升级，绝不拼进显示文本；旧缓存若带未锁定后缀，显示前剥掉。
+  const dfyDisplayZh = (t) => normalizeZh(String(t || '')
+    .replace(/\n?（未锁定：[^）]*）\s*$/, ''));
   // 返回 {text, llm, locked}。locked=false：难句回译未过 / 数字核对未过 /
-  // 免费链路降档（v5.6.8）——入站显示小字未锁定、只留会话缓存；免费译文
-  // 大模型可用后自动升级替换并锁定（见 dfyScheduleUpgrade，上限+冷却）。
+  // 免费链路降档——只留会话缓存不进长久缓存；免费译文大模型可用后自动
+  // 升级替换并锁定（见 dfyScheduleUpgrade，上限+冷却）。
   // 单模型结果过数字核对（难句再过回译）即锁定，不反复重试烧额度。
-  // 出站（非 inbound）文本绝不带未锁定小字（要填进输入框），只 locked=false。
   async function translateNatural(text, sl, tl, opts) {
     const original = String(text || '').trim();
     const inbound = !!(opts && opts.inbound);
@@ -3376,10 +3382,7 @@
       return (out && preservesCritical(original, out) &&
         scoreTranslation(out, original, sl, tl) > 0) ? out : null;
     };
-    const unlocked = (out, why) => ({
-      text: inbound ? out + '\n（未锁定：' + why + '）' : out,
-      llm: true, locked: false,
-    });
+    const unlocked = (out) => ({ text: out, llm: true, locked: false });
 
     if (dfyLlmEnabled) {
       let r = await viaLlm(original, sl, tl, opts && opts.voice,
@@ -3391,7 +3394,7 @@
           { context, hard, retry: true });
         const out2 = r2 && cleanLlm(r2.text);
         if (out2 && dfyNumbersOk(original, out2)) { out = out2; r = r2; }
-        else return unlocked(out2 || out, '数字核对未过，下次重译');
+        else return unlocked(out2 || out);
       }
       if (out && hard) {
         // 难句回译校验：对不上带 retry 提示重译一次，再校验
@@ -3405,9 +3408,9 @@
             if (!check.checked || check.same) {
               return { text: out2, llm: true, locked: true };
             }
-            return unlocked(out2, '回译校验未过，下次重译');
+            return unlocked(out2);
           }
-          return unlocked(out, '回译校验未过，下次重译');
+          return unlocked(out);
         }
       }
       if (out) return { text: out, llm: true, locked: true };
@@ -3418,14 +3421,10 @@
       try {
         const retryOut = await translateFree(original, sl, tl);
         if (dfyNumbersOk(original, retryOut)) freeOut = retryOut;
-        else return { text: inbound
-            ? freeOut + '\n（未锁定：数字核对未过，下次重译）' : freeOut,
-          llm: false, locked: false, free: true };
+        else return { text: freeOut, llm: false, locked: false, free: true };
       } catch (e) { /* 保留已有译文 */ }
     }
-    return { text: inbound
-        ? freeOut + '\n（未锁定：免费翻译，大模型可用时自动升级）' : freeOut,
-      llm: false, locked: false, free: true };
+    return { text: freeOut, llm: false, locked: false, free: true };
   }
 
   // v5.6.6 缓存键：规则版本+语种方向+voice标记+强哈希，不再按引擎分档——
@@ -3532,9 +3531,11 @@
   function translate(text, sl, tl, opts) {
     return translateWithMeta(text, sl, tl, opts).then((r) => r.text);
   }
-  const cachedZh = (text, context) =>
-    dfyLookupCache(text, 'auto', 'zh-CN', false, context) ||
-    dfySessionCache.get(dfyCacheKeyOf(text, 'auto', 'zh-CN', false, context)) || null;
+  const cachedZh = (text, context) => {
+    const hit = dfyLookupCache(text, 'auto', 'zh-CN', false, context) ||
+      dfySessionCache.get(dfyCacheKeyOf(text, 'auto', 'zh-CN', false, context));
+    return hit ? dfyDisplayZh(hit) : null;
+  };
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -3760,13 +3761,11 @@
     div.dataset.dfyHash = hash;
     div.dataset.dfyMine = mine ? '1' : '0';
     div.dataset.dfyTheme = themeOf(row);
-    const chip = document.createElement('span');
-    chip.className = 'dfy-chip';
-    chip.textContent = '译';
     const body = document.createElement('span');
     body.className = 'dfy-translation-body';
-    body.textContent = normalizeZh(zh);
-    // v5.6.8 重译入口：小按钮不占地方，点后清该条锁定重走管线覆盖缓存
+    body.textContent = dfyDisplayZh(zh);
+    // v5.6.9 重译默认隐藏：悬停出现；触屏点译文块切换出现
+    div.onclick = () => div.classList.toggle('dfy-show-redo');
     const redo = document.createElement('button');
     redo.type = 'button';
     redo.className = 'dfy-retranslate';
@@ -3783,7 +3782,7 @@
       persistCache();
       processRow(row);
     };
-    div.append(chip, body, redo);
+    div.append(body, redo);
     insertAnchor(row).appendChild(div);
     row.dataset.dfyDone = hash; // 标记完成：同hash永不重请求/重排
     rowHash.set(row, hash);
@@ -4508,10 +4507,12 @@
         }
       }
       done();
-      const shownZh = hit.displayZh || hit.zh;
-      setVoiceOut(out, hit.uncertain
-        ? '原文（听不清/不确定，仅供参考）：' + hit.text + '\n译（不确定）：' + shownZh
-        : '原文：' + hit.text + '\n译：' + shownZh, false);
+      // v5.6.9 语音只显示最终译文，不显示原文行；听不清只句末加？
+      let shownZh = dfyDisplayZh(hit.displayZh || hit.zh);
+      if (hit.uncertain && shownZh && !/[？?]$/.test(shownZh)) {
+        shownZh = shownZh.replace(/[。.]$/, '') + '？';
+      }
+      setVoiceOut(out, shownZh, false);
       wrap.dataset.dfyVoiceState = 'done';
       btnLabel.textContent = '译语音 ✓'; btn.disabled = false;
     } catch (e) {
@@ -4544,6 +4545,7 @@
     btn.appendChild(btnLabel);
     const out = document.createElement('div');
     out.className = 'dfy-voice-out';
+    out.onclick = () => wrap.classList.toggle('dfy-show-redo'); // 触屏点译文出重译
     const entry = { row, btn, label: btnLabel, out, playBtn };
     btn.onclick = () => {
       const w = row.querySelector('.dfy-voice-wrap');
