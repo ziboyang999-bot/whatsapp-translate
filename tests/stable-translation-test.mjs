@@ -53,7 +53,7 @@ function extractConst(name) {
 }
 const code = [
   extractConst('hashOf'), extractConst('strongHashOf'),
-  extractFn('dfyTrimEntries'), extractConst('dfyCacheKeyOf'),
+  extractFn('dfyTrimEntries'), extractConst('dfyCtxHashOf'), extractConst('dfyCacheKeyOf'),
   extractFn('dfyLookupCache'), extractConst('dfyVoiceKeyOf'),
 ].join('\n');
 const run = new Function('cache', 'persistCache',

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp 翻译助手（大肥鱼）
 // @namespace    dafeiyu
-// @version      5.6.6
+// @version      5.6.7
 // @description  外文自然译中文（含自己发的，纯号码/链接不译）；输入中文一键译所选语种自然商务说法（不自动发送）；语音输入说中文填入（Chrome扩展版已保存Groq Key走Whisper大模型，无Key/油猴版回退浏览器识别）；常用话术库；自动PI；客户卡与跟进提醒；语音助手开着时自动转写；有新版一键自动更新
 // @match        https://web.whatsapp.com/*
 // @grant        none
@@ -9,7 +9,12 @@
 // ==/UserScript==
 
 
-// WhatsApp 翻译助手 v5.6.6（大肥鱼）
+// WhatsApp 翻译助手 v5.6.7（大肥鱼）
+// v5.6.7 准确度组合：入站翻译带同聊天前后各1-2条原文作理解上下文（只发给
+// 已配置的大模型、免费链路不带，扩展自注入译文不当上下文），缓存键含上下文
+// 哈希；门业术语表固定译法；难句（长/乱/带数字价格型号）更长思考+内部两遍
+// 纠语法，并做回译校验，对不上重译一次仍对不上标未锁定不进长久缓存。
+// 简单句快译不变，先纠语法再翻、temperature 0、长久缓存保留，不加按钮不多版。
 // v5.6.6：同一句永远一个译法——文字/语音译文缓存从 sessionStorage 改长久保存
 // （chrome.storage.local，油猴版 localStorage），关浏览器/隔天/重启命中旧译文；
 // 任一引擎（大模型/免费链路）第一次译定即锁定，不再因限流回退后重试换措辞；
@@ -168,7 +173,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.6';
+  const DFY_VERSION = '5.6.7';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -3159,56 +3164,77 @@
       waiter.resolve(true);
     }
   }
-  async function viaLlm(text, sl, tl, voice) {
+  // v5.6.7 难句判定：长句/多句/带数字价格型号/全大写乱码/语音听不清。
+  // 难句走更长思考+两遍纠语法+回译校验；简单句快译不变。
+  function dfyIsHardSentence(text, opts) {
+    const t = String(text || '');
+    if (opts && opts.uncertain) return true;
+    if (t.length >= 100) return true;
+    const crit = criticalTokens(t).length;
+    if (crit >= 2) return true;
+    if (crit >= 1 && t.length >= 40) return true;
+    if ((t.match(/[.!?。！？]/g) || []).length >= 3) return true;
+    const letters = t.replace(/[^\p{L}]/gu, '');
+    if (letters.length >= 12 &&
+        (letters.replace(/[^\p{Lu}]/gu, '').length / letters.length) > 0.6) return true;
+    if (/(.)\1{4,}/.test(t)) return true; // 连打乱码
+    return false;
+  }
+  async function viaLlm(text, sl, tl, voice, extra) {
     if (!dfyLlmEnabled) return null;
     if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return null;
     if (!await dfyLlmAcquire()) return null;
     try {
-      // 后台总预算约 4.6 秒（Groq 2 秒切 Gemini 2.5 秒），这里 5 秒兜底
+      // 后台总预算约 4.6 秒（难句 7 秒），这里兜底略宽
+      const hard = !!(extra && extra.hard);
       const r = await Promise.race([
-        chrome.runtime.sendMessage({ type: 'dfy-llm-translate', text, sl, tl, voice: !!voice }),
-        new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+        chrome.runtime.sendMessage({
+          type: 'dfy-llm-translate', text, sl, tl, voice: !!voice,
+          // 上下文只发给已配置的大模型服务；免费链路永不带（防泄露扩散）
+          context: (extra && extra.context) || [],
+          hard, retry: !!(extra && extra.retry),
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), hard ? 8000 : 5000)),
       ]);
       if (!r || !r.ok || !r.text) return null;
-      return String(r.text).trim() || null;
+      return r;
     } catch (e) {
       return null;
     } finally {
       dfyLlmRelease();
     }
   }
-
-  async function translateNatural(text, sl, tl, opts) {
-    const original = String(text || '').trim();
-    const phrase = (sl === 'zh-CN' || sl === 'zh') &&
-      DFY_PHRASE_TRANSLATIONS[original] && DFY_PHRASE_TRANSLATIONS[original][tl];
-    if (phrase) return { text: phrase, llm: false };
-
-    // 大模型优先（填了 Key 才走）：自然度明显更好；关键信息校验不过就回退，
-    // 宁可走免费链路也不能把价格/型号/尺寸译错。
-    if (dfyLlmEnabled) {
-      const raw = await viaLlm(original, sl, tl, opts && opts.voice);
-      if (raw) {
-        const out = normalizeZh(polishTranslation(raw, original, sl, tl));
-        if (out && preservesCritical(original, out) &&
-            scoreTranslation(out, original, sl, tl) > 0) {
-          return { text: out, llm: true };
-        }
+  // v5.6.7 难句回译校验：译文回译源语与原意比对。校验通道不可用返回
+  // checked:false（照常锁定）；明确对不上返回 same:false 触发重译。
+  async function dfyBackCheck(source, translation, sl, provider) {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
+        return { checked: false };
       }
-    }
+      const r = await Promise.race([
+        chrome.runtime.sendMessage({
+          type: 'dfy-llm-backcheck', source, translation,
+          sl: detectSourceLang(source, sl), provider: provider || '',
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 9000)),
+      ]);
+      if (!r || !r.checked) return { checked: false };
+      return { checked: true, same: !!r.same };
+    } catch (e) { return { checked: false }; }
+  }
 
+  // 免费链路（Google/本机/MyMemory）：永不带上下文（防泄露扩散到免费服务）
+  async function translateFree(original, sl, tl) {
     const prepared = prepareSource(original, sl, tl);
     const protectedPart = protectCritical(prepared, false);
     const finish = (raw) => polishTranslation(
       restoreCritical(raw, protectedPart.saved), original, sl, tl);
-
     const googleJob = viaGoogle(protectedPart.text, sl, tl).then(finish);
     const localJob = viaChromeTranslator(protectedPart.text, sl, tl)
       .then((raw) => (raw ? finish(raw) : null)).catch(() => null);
     let googleOut = null; let googleErr = null;
     try { googleOut = await googleJob; } catch (e) { googleErr = e; }
     const localOut = await localJob;
-
     let out = googleOut;
     if (localOut && (!out ||
         scoreTranslation(localOut, original, sl, tl) >
@@ -3216,34 +3242,86 @@
       out = localOut;
     }
     if (!out) {
-      // Google 与本机都不可用时才走 MyMemory 备用，避免多发一份客户文字。
       out = finish(await viaBackup(protectedPart.text, sl, tl));
     }
     if (!preservesCritical(original, out)) {
-      // 关键信息被引擎改掉/吞掉：全占位保护重译，宁可语序稍硬也不能错数字型号。
       try {
-        const hard = protectCritical(prepared, true);
+        const hardP = protectCritical(prepared, true);
         const retry = polishTranslation(
-          restoreCritical(await viaGoogle(hard.text, sl, tl), hard.saved),
+          restoreCritical(await viaGoogle(hardP.text, sl, tl), hardP.saved),
           original, sl, tl);
         if (preservesCritical(original, retry) ||
             scoreTranslation(retry, original, sl, tl) >
               scoreTranslation(out, original, sl, tl)) {
           out = retry;
         }
-      } catch (e) { /* 保留已有译文，不因校验重试失败而整条失败 */ }
+      } catch (e) { /* 保留已有译文 */ }
     }
     if (!out) throw googleErr || new Error('empty translation');
-    return { text: normalizeZh(out), llm: false };
+    return normalizeZh(out);
+  }
+
+  // 返回 {text, llm, locked}；locked=false 只发生在难句回译校验两次不过，
+  // 显示小字标未锁定、只留会话缓存，下次打开重译。正常句照 v5.6.6 锁定。
+  async function translateNatural(text, sl, tl, opts) {
+    const original = String(text || '').trim();
+    const inbound = !!(opts && opts.inbound);
+    const phrase = (sl === 'zh-CN' || sl === 'zh') &&
+      DFY_PHRASE_TRANSLATIONS[original] && DFY_PHRASE_TRANSLATIONS[original][tl];
+    if (phrase) return { text: phrase, llm: false, locked: true };
+    const context = inbound && Array.isArray(opts.context) ? opts.context : [];
+    const hard = inbound && dfyIsHardSentence(original, opts);
+    const cleanLlm = (raw) => {
+      if (!raw) return null;
+      const out = normalizeZh(polishTranslation(String(raw).trim(), original, sl, tl));
+      return (out && preservesCritical(original, out) &&
+        scoreTranslation(out, original, sl, tl) > 0) ? out : null;
+    };
+
+    if (dfyLlmEnabled) {
+      let r = await viaLlm(original, sl, tl, opts && opts.voice,
+        { context, hard });
+      let out = r && cleanLlm(r.text);
+      if (out && hard) {
+        // 难句回译校验：对不上带 retry 提示重译一次，再校验
+        let check = await dfyBackCheck(original, out, sl, r.provider);
+        if (check.checked && !check.same) {
+          const r2 = await viaLlm(original, sl, tl, opts && opts.voice,
+            { context, hard, retry: true });
+          const out2 = r2 && cleanLlm(r2.text);
+          if (out2) {
+            check = await dfyBackCheck(original, out2, sl, r2.provider);
+            if (!check.checked || check.same) {
+              return { text: out2, llm: true, locked: true };
+            }
+            return {
+              text: out2 + '\n（未锁定：回译校验未过，下次重译）',
+              llm: true, locked: false,
+            };
+          }
+          return {
+            text: out + '\n（未锁定：回译校验未过，下次重译）',
+            llm: true, locked: false,
+          };
+        }
+      }
+      if (out) return { text: out, llm: true, locked: true };
+    }
+    return { text: await translateFree(original, sl, tl), llm: false, locked: true };
   }
 
   // v5.6.6 缓存键：规则版本+语种方向+voice标记+强哈希，不再按引擎分档——
   // 任一引擎第一次译定即锁定，限流回退的免费译文下次也不重试大模型换措辞。
   // 规则大改时升前缀（如 v567）即可作废；旧 v565 条目命中后迁移到新键延续措辞。
-  const dfyCacheKeyOf = (text, sl, tl, voice) =>
-    'v566:' + sl + '>' + tl + ':' + (voice ? 'voice:' : '') + strongHashOf(text);
-  function dfyLookupCache(text, sl, tl, voice) {
-    const key = dfyCacheKeyOf(text, sl, tl, voice);
+  // v5.6.7 缓存键含上下文哈希：同一病句在不同上下文下意思不同，可分别定版；
+  // 无上下文时键与 v5.6.6 完全一致，旧锁定译文继续命中。
+  const dfyCtxHashOf = (context) => (Array.isArray(context) && context.length)
+    ? ':ctx' + strongHashOf(context.join('\n')) : '';
+  const dfyCacheKeyOf = (text, sl, tl, voice, context) =>
+    'v566:' + sl + '>' + tl + ':' + (voice ? 'voice:' : '') +
+    strongHashOf(text) + dfyCtxHashOf(context);
+  function dfyLookupCache(text, sl, tl, voice, context) {
+    const key = dfyCacheKeyOf(text, sl, tl, voice, context);
     if (cache.has(key)) return cache.get(key);
     const legacy = ['v565:llm:', 'v565:free:'].map((p) =>
       p + sl + '>' + tl + ':' + (voice ? 'voice:' : '') + hashOf(text));
@@ -3256,21 +3334,29 @@
     }
     return null;
   }
-  function translate(text, sl, tl, opts) {
+  // 未锁定译文（难句回译未过）只留本次会话，不进长久缓存，下次打开重译
+  const dfySessionCache = new Map();
+  function translateWithMeta(text, sl, tl, opts) {
     const voice = !!(opts && opts.voice);
-    const key = dfyCacheKeyOf(text, sl, tl, voice);
-    const hit = dfyLookupCache(text, sl, tl, voice);
-    if (hit) return Promise.resolve(hit);
+    const context = (opts && opts.inbound && Array.isArray(opts.context))
+      ? opts.context : [];
+    const key = dfyCacheKeyOf(text, sl, tl, voice, context);
+    const hit = dfyLookupCache(text, sl, tl, voice, context);
+    if (hit) return Promise.resolve({ text: hit, locked: true, cached: true });
+    if (dfySessionCache.has(key)) {
+      return Promise.resolve({ text: dfySessionCache.get(key), locked: false, cached: true });
+    }
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
       await dfyWaitCache(); // 长久缓存没读回前不抢翻，防隔天重翻换措辞
-      const hit2 = dfyLookupCache(text, sl, tl, voice);
-      if (hit2) return hit2;
+      const hit2 = dfyLookupCache(text, sl, tl, voice, context);
+      if (hit2) return { text: hit2, locked: true, cached: true };
       const r = await translateNatural(text, sl, tl, opts);
-      cache.set(key, r.text); persistCache();
-      return r.text;
+      if (r.locked === false) dfySessionCache.set(key, r.text);
+      else { cache.set(key, r.text); persistCache(); }
+      return r;
     })();
     pending.set(key, job);
     job.then(() => pending.delete(key), () => {
@@ -3280,7 +3366,12 @@
     });
     return job;
   }
-  const cachedZh = (text) => dfyLookupCache(text, 'auto', 'zh-CN', false);
+  function translate(text, sl, tl, opts) {
+    return translateWithMeta(text, sl, tl, opts).then((r) => r.text);
+  }
+  const cachedZh = (text, context) =>
+    dfyLookupCache(text, 'auto', 'zh-CN', false, context) ||
+    dfySessionCache.get(dfyCacheKeyOf(text, 'auto', 'zh-CN', false, context)) || null;
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -3516,6 +3607,40 @@
     row.dataset.dfyDone = hash; // 标记完成：同hash永不重请求/重排
     rowHash.set(row, hash);
   }
+  // v5.6.7 上下文：同聊天前后各1-2条原文，只帮模型理解病句省略（如
+  // 「В Китае у вас как угодно」+下句要样品 => 要什么样有什么样）。
+  // extractText 已剔除扩展自注入译文块，绝不把自家译文当上下文；
+  // 上下文只随大模型请求走，免费链路不带。取不到就空数组照旧翻译。
+  function dfyContextForRow(row, selfText) {
+    try {
+      const root = mainRoot();
+      const rows = [...root.querySelectorAll('[data-id]')]
+        .filter((el) => {
+          const id = el.getAttribute('data-id') || '';
+          return /^(true|false)[_-]/.test(id) || id.includes('@');
+        })
+        .filter((el) => !(el.closest && el.closest('header,footer')));
+      const outer = rows.filter((r) => !rows.some((o) => o !== r && o.contains && o.contains(r)));
+      outer.sort((a, b) => {
+        const ra = a.getBoundingClientRect && a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect && b.getBoundingClientRect();
+        return ((ra && ra.top) || 0) - ((rb && rb.top) || 0);
+      });
+      let idx = outer.indexOf(row);
+      if (idx < 0) idx = outer.findIndex((r) => r.contains(row) || row.contains(r));
+      if (idx < 0) return [];
+      const out = [];
+      for (const j of [idx - 2, idx - 1, idx + 1, idx + 2]) {
+        if (j < 0 || j >= outer.length) continue;
+        const found = extractText(outer[j]);
+        if (!found) continue;
+        const t = found.text.trim().slice(0, 300);
+        if (!t || t === selfText || isJunk(t) || /中文翻译\s*[:：]/.test(t)) continue;
+        if (!out.includes(t)) out.push(t);
+      }
+      return out.slice(0, 4);
+    } catch (e) { return []; }
+  }
   function processRow(row) {
     if (row.closest && row.closest('header,footer')) return;
     const mine = isOutgoing(row);
@@ -3537,12 +3662,13 @@
       return;
     }
     const hash = hashOf(text);
+    const context = dfyContextForRow(row, text);
     const blocks = row.querySelectorAll('.dfy-translation');
     if (row.dataset.dfyDone === hash) {
       // 已完成同文：绝不重请求。块被 WA 重渲染冲掉时只从缓存补回；重复块只留一个。
       if (blocks.length > 1) [...blocks].slice(1).forEach((n) => n.remove());
       else if (blocks.length === 0) {
-        const hit = cachedZh(text);
+        const hit = cachedZh(text, context);
         if (hit) insertTranslation(row, text, hit, mine);
       }
       return;
@@ -3552,11 +3678,11 @@
       row.dataset.dfyDone = hash; rowHash.set(row, hash); return; // 收养已有块
     }
     // 缓存优先（含长久缓存/旧 session 迁移）：命中同步插入，零请求、措辞不变
-    const hit = cachedZh(text);
+    const hit = cachedZh(text, context);
     if (hit) { insertTranslation(row, text, hit, mine); return; }
     if (row.dataset.dfyPending === hash) return; // 同行同文请求中，不重复发
     row.dataset.dfyPending = hash;
-    translate(text, 'auto', 'zh-CN').then((zh) => {
+    translate(text, 'auto', 'zh-CN', { inbound: true, context }).then((zh) => {
       delete row.dataset.dfyPending;
       const now = extractText(row); // 行被虚拟列表复用给别的消息时不插入
       if (!now || hashOf(now.text) !== hash || (!translateMine && isOutgoing(row))) return;
@@ -4129,24 +4255,47 @@
       await Promise.race([dfyVoiceCacheReady,
         new Promise((r) => setTimeout(r, 1500))]); // 长久缓存读回再查
       let hit = key ? voiceCache.get(key) : null;
-      if (!hit) {
-        stage('排队转写…');
-        await acquireSlot();
-        stage('转写中…');
-        let data;
-        const hint = outLang === 'zh-CN' ? 'zh' : outLang; // 按所选语种直转，省自动识别（慢一倍）
-        try { data = await helperRequest('transcribe', blob, false, hint); } finally { releaseSlot(); }
-        if (!data.text) throw new Error('empty transcript');
+      // v5.6.7：转写可缓存；译文回译未过（未锁定）或听不清时 zh 不落长久缓存，
+      // 下次打开用缓存转写+当时上下文重译，不重新转写。
+      if (!hit || !hit.zh) {
+        let fixed; let lang; let uncertain;
+        if (hit && hit.text) {
+          fixed = hit.text;
+          lang = hit.lang || (outLang === 'zh-CN' ? 'zh' : outLang);
+          uncertain = !!hit.uncertain;
+        } else {
+          stage('排队转写…');
+          await acquireSlot();
+          stage('转写中…');
+          let data;
+          const hint = outLang === 'zh-CN' ? 'zh' : outLang; // 按所选语种直转，省自动识别（慢一倍）
+          try { data = await helperRequest('transcribe', blob, false, hint); } finally { releaseSlot(); }
+          if (!data.text) throw new Error('empty transcript');
+          fixed = fixAsrText(data.text, data.lang || hint);
+          lang = data.lang || hint;
+          uncertain = !!data.uncertain;
+          if (key) {
+            voiceCache.set(key, { text: fixed, zh: null, uncertain, lang });
+            saveVoiceCache();
+          }
+        }
         stage('翻译中…');
-        const fixed = fixAsrText(data.text, data.lang || hint);
-        const zh = data.zh || await translate(fixed, data.lang || hint, 'zh-CN', { voice: true });
-        hit = { text: fixed, zh, uncertain: !!data.uncertain };
-        if (key) { voiceCache.set(key, hit); saveVoiceCache(); }
+        const meta = await translateWithMeta(fixed, lang, 'zh-CN', {
+          voice: true, inbound: true, uncertain,
+          context: dfyContextForRow(row, fixed),
+        });
+        const lockedZh = (meta.locked && !uncertain) ? meta.text : null;
+        hit = { text: fixed, zh: lockedZh, displayZh: meta.text, uncertain, lang };
+        if (key) {
+          voiceCache.set(key, { text: fixed, zh: lockedZh, uncertain, lang });
+          saveVoiceCache();
+        }
       }
       done();
+      const shownZh = hit.displayZh || hit.zh;
       setVoiceOut(out, hit.uncertain
-        ? '原文（听不清/不确定，仅供参考）：' + hit.text + '\n译（不确定）：' + hit.zh
-        : '原文：' + hit.text + '\n译：' + hit.zh, false);
+        ? '原文（听不清/不确定，仅供参考）：' + hit.text + '\n译（不确定）：' + shownZh
+        : '原文：' + hit.text + '\n译：' + shownZh, false);
       wrap.dataset.dfyVoiceState = 'done';
       btnLabel.textContent = '译语音 ✓'; btn.disabled = false;
     } catch (e) {

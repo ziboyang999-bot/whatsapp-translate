@@ -209,8 +209,8 @@ for (const needle of ['attachBallDrag(bar, () => setCollapsed(false))',
   "btnMin.title = collapsed ? '拖动移动，点按展开翻译栏'"]) {
   assert(content.includes(needle), 'missing: ' + needle);
 }
-assert(content.includes("const DFY_VERSION = '5.6.6'"));
-assert(userjs.includes('@version      5.6.6'));
+assert(content.includes("const DFY_VERSION = '5.6.7'"));
+assert(userjs.includes('@version      5.6.7'));
 assert.equal(userjs.split('\n').slice(11).join('\n'), content, 'user.js body must equal content.js');
 console.log('PASS 接线/版本同步');
-console.log('ALL PASS ball-drag v5.6.6');
+console.log('ALL PASS ball-drag v5.6.7');

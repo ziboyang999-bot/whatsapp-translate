@@ -1,4 +1,11 @@
-// WhatsApp 翻译助手 background service worker v5.6.6
+// WhatsApp 翻译助手 background service worker v5.6.7
+// v5.6.7 准确度组合（替代双模型投票，杨总定哪个好用用哪个）：
+// 1) 带上下文：入站翻译附同聊天前后各1-2条原文帮理解病句省略，只译当前句，
+//    上下文只发给用户已配置的 Groq/Gemini，免费链路不带（防泄露扩散）；
+// 2) 门业术语表注入提示词固定译法；3) 难句升级：更长思考+内部两遍
+//    （先纠正原文再译，不显示纠正版）；4) 难句回译校验：译文回译源语
+//    与原意比对，对不上 content 重译一次，仍对不上标未锁定不进长久缓存。
+// 先纠语法再翻、temperature 0、长久缓存保留。界面不加按钮不显示多版。
 // v5.6.6：Groq/Gemini temperature 降 0，同一句措辞尽量稳定（长久缓存锁定为主）。
 // v5.6.5：语音转写翻译带 ASR 纠错提示——同音误听先还原原意，听不清标不确定不编造。
 // v5.6.1：翻译先纠错——大模型提示词要求默默纠正客户原文的拼写/语法/口语
@@ -125,7 +132,26 @@ const DFY_LANG_NAMES = {
   tr: 'Turkish', az: 'Azerbaijani', ar: 'Arabic', fa: 'Persian', ur: 'Urdu',
   es: 'Spanish', pt: 'Portuguese', fr: 'French', de: 'German',
 };
-function dfyLlmSystemPrompt(tl, voice) {
+// v5.6.7 门业术语表：固定译法注入提示词，俄语为主兼英乌。数字/价格/型号/
+// 尺寸/交期原样保留的校验在 content 照旧（preservesCritical）。
+const DFY_GLOSSARY_PROMPT =
+  'Fixed door-trade glossary (use exactly these renderings): ' +
+  '钢制入户门 = стальная входная дверь / steel entrance door / сталеві вхідні двері; ' +
+  '防盗门 = бронированная дверь / security door; 电子锁 = электронный замок / electronic lock / електронний замок; ' +
+  '锁具 = замок / lock / замок; 把手 = ручка / handle / ручка; 铰链/合页 = петли / hinges / петлі; ' +
+  '钢板厚度 = толщина стального листа / steel sheet thickness / товщина сталевого листа; ' +
+  '门框 = дверная коробка / door frame / дверна коробка; 门扇 = дверное полотно / door leaf; ' +
+  '木纹饰面 = покрытие под дерево / wood-grain finish; 樘/套 (door unit) = шт. / pcs / шт.; ' +
+  '样品 = образец / sample / зразок; 吨位 = тоннаж / tonnage / тоннаж; ' +
+  '装柜 = загрузка контейнера / container loading / завантаження контейнера; ' +
+  '出厂价 = цена с завода / ex-factory price / ціна із заводу; FOB keep as FOB; ' +
+  '批发 = опт / wholesale / опт; 零售 = розница / retail / роздріб; ' +
+  '尺寸 = размер / size / розмір; 门洞 = дверной проём / door opening / дверний проріз; ' +
+  '交期 = срок производства / lead time; 定金 = задаток / deposit; 尾款 = остаток / balance; ' +
+  '目录 = каталог / catalog / каталог; 型号 = модель / model / модель. ';
+function dfyLlmSystemPrompt(tl, voice, opts) {
+  const hard = !!(opts && opts.hard);
+  const hasContext = !!(opts && opts.hasContext);
   const target = DFY_LANG_NAMES[tl] || tl;
   return 'You are a professional translator for WhatsApp business chats in the steel entrance door trade. ' +
     'Translate the user message into ' + target + '. The sender often types fast with spelling mistakes, ' +
@@ -159,8 +185,19 @@ function dfyLlmSystemPrompt(tl, voice) {
     'the way a native speaker would naturally say it in a business chat — never word-for-word Chinese-style ' +
     'translation. Keep numbers, prices, quantities, model numbers, sizes, lead times, phone numbers, links, ' +
     'emails and payment terms exactly unchanged; do not add or drop conditions, promises or questions. ' +
-    'Door terms: entrance/security door, door frame, door leaf, lock, handle, hinges, steel sheet thickness, ' +
-    'wood-grain finish, wholesale/OEM, ex-factory price, FOB, deposit and balance. ' +
+    DFY_GLOSSARY_PROMPT +
+    (hasContext ? 'The user message may start with a [Context] block of neighbouring chat ' +
+      'messages and then a [Translate this] block. Use the context ONLY to understand ' +
+      'elliptical, misspelled or incomplete wording in the target sentence (e.g. a fragment ' +
+      'whose object is named in the next message). Translate ONLY the [Translate this] part; ' +
+      'never translate, quote or mention the context. ' : '') +
+    (hard ? 'This is a hard sentence (long, garbled grammar, or containing numbers/prices/models): ' +
+      'work in two internal passes — first silently rewrite the corrected source sentence with ' +
+      'numbers, negation, conditions and questions intact, then translate that corrected version. ' +
+      'Output only the final translation, never the corrected source. ' : '') +
+    ((opts && opts.retry) ? 'A previous translation of this sentence failed a meaning check: ' +
+      're-read the source very carefully, especially negation, numbers, who does what, and ' +
+      'conditions, and translate again. ' : '') +
     (voice ? 'IMPORTANT: the source is a speech-recognition transcript and may contain misheard words, '
       + 'wrong word endings and garbled names. First reconstruct the most plausible intended sentence '
       + 'in context, then translate it. If a word, name or number is genuinely unclear, mark that part '
@@ -206,7 +243,7 @@ function dfyRetryAfterMs(r) {
   } catch (e) { /* ignore */ }
   return 0;
 }
-async function dfyGroqAttempt(key, text, tl, timeoutMs, voice) {
+async function dfyGroqAttempt(key, text, tl, timeoutMs, voice, extra) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -217,11 +254,13 @@ async function dfyGroqAttempt(key, text, tl, timeoutMs, voice) {
       body: JSON.stringify({
         model: DFY_GROQ_MODEL,
         messages: [
-          { role: 'system', content: dfyLlmSystemPrompt(tl, voice) },
+          { role: 'system', content: (extra && extra.system) ||
+              dfyLlmSystemPrompt(tl, voice, extra) },
           { role: 'user', content: text },
         ],
         temperature: 0,
-        reasoning_effort: 'low',
+        // 难句更长思考（Groq 现档 gpt-oss-120b 已是免费最强档，不换模型冒险）
+        reasoning_effort: (extra && extra.hard) ? 'medium' : 'low',
         include_reasoning: false,
         max_completion_tokens: Math.min(1200, Math.max(512, text.length * 4)),
       }),
@@ -240,7 +279,7 @@ async function dfyGroqAttempt(key, text, tl, timeoutMs, voice) {
     clearTimeout(t);
   }
 }
-async function dfyGeminiAttempt(key, text, tl, timeoutMs, voice) {
+async function dfyGeminiAttempt(key, text, tl, timeoutMs, voice, extra) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -252,13 +291,16 @@ async function dfyGeminiAttempt(key, text, tl, timeoutMs, voice) {
         signal: ctl.signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: dfyLlmSystemPrompt(tl, voice) }] },
+          systemInstruction: { parts: [{ text: (extra && extra.system) || dfyLlmSystemPrompt(tl, voice, extra) }] },
           contents: [{ role: 'user', parts: [{ text }] }],
           generationConfig: {
             temperature: 0,
             maxOutputTokens: Math.min(1200, Math.max(512, text.length * 4)),
-            // 3.5 Flash-Lite 支持 MINIMAL（默认也是最低档），翻译求快不求推理
-            thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false },
+            // 简单句 MINIMAL 求快；难句 LOW 更长思考（更强档免费可用性未核实，不冒险换）
+            thinkingConfig: {
+              thinkingLevel: (extra && extra.hard) ? 'LOW' : 'MINIMAL',
+              includeThoughts: false,
+            },
           },
         }),
       });
@@ -286,10 +328,18 @@ async function dfyLlmTranslate(msg) {
   const text = String(msg.text || '').slice(0, 4000);
   if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
   const tl = String(msg.tl || 'zh-CN');
+  // v5.6.7 上下文：只拼进发给已配置模型的请求，免费链路在 content 不带上下文
+  const ctx = Array.isArray(msg.context)
+    ? msg.context.map((c) => String(c || '').trim().slice(0, 300)).filter(Boolean).slice(0, 4)
+    : [];
+  const payload = ctx.length
+    ? '[Context]\n' + ctx.join('\n') + '\n\n[Translate this]\n' + text
+    : text;
+  const extra = { hard: !!msg.hard, retry: !!msg.retry, hasContext: ctx.length > 0 };
   const { keys, state } = await dfyLoadLlmKeysAndState();
   const order = ['groq', 'gemini'].filter((name) => keys[name]);
   if (!order.length) return { ok: false, status: 0, error: 'no-key' };
-  const deadline = Date.now() + 4600;
+  const deadline = Date.now() + (msg.hard ? 7000 : 4600);
   let last = { ok: false, status: 0, error: 'llm unavailable' };
   let stateDirty = false;
   for (let i = 0; i < order.length; i++) {
@@ -310,8 +360,8 @@ async function dfyLlmTranslate(msg) {
       const s2 = state[n] || {};
       return !(s2.cooldownUntil > Date.now());
     });
-    const timeoutMs = Math.min(hasNext ? 2000 : 2500, remaining);
-    const r = await DFY_LLM_ATTEMPTS[name](keys[name], text, tl, timeoutMs, !!msg.voice);
+    const timeoutMs = Math.min(msg.hard ? 3200 : (hasNext ? 2000 : 2500), remaining);
+    const r = await DFY_LLM_ATTEMPTS[name](keys[name], payload, tl, timeoutMs, !!msg.voice, extra);
     if (r.ok) {
       if (state[name]) { delete state[name]; stateDirty = true; }
       if (stateDirty) await dfySaveLlmState(state);
@@ -334,6 +384,45 @@ async function dfyLlmTranslate(msg) {
   if (stateDirty) await dfySaveLlmState(state);
   return last;
 }
+
+// ---------- v5.6.7 难句回译校验 ----------
+// 译文回译回源语，再与原文原意比对（裁判只回 SAME/DIFF）。
+// 校验服务不可用（无 Key/限流/超时）返回 checked:false，content 照常锁定，
+// 不因校验通道故障惩罚译文；明确 DIFF 才触发重译/未锁定。
+const DFY_BACKCHECK_JUDGE_SYSTEM =
+  'You compare an original WhatsApp business message with a back-translation of its ' +
+  'translation. The original may contain spelling/grammar errors; judge by intended ' +
+  'meaning. Reply with exactly one word: SAME if the back-translation preserves the ' +
+  'original meaning including numbers, negation, conditions, promises and questions; ' +
+  'DIFF otherwise.';
+async function dfyLlmBackCheck(msg) {
+  const source = String(msg.source || '').slice(0, 4000);
+  const translation = String(msg.translation || '').slice(0, 4000);
+  const sl = String(msg.sl || 'ru');
+  if (!source.trim() || !translation.trim()) return { ok: false, checked: false, error: 'empty' };
+  const { keys, state } = await dfyLoadLlmKeysAndState();
+  // 优先用与主译不同的那家回译+裁判（交叉校验），没有就用同一家
+  const order = ['gemini', 'groq'].filter((n) => keys[n]);
+  if (msg.provider === 'gemini') order.reverse();
+  if (!order.length) return { ok: false, checked: false, error: 'no-key' };
+  for (const name of order) {
+    const st = state[name] || {};
+    if (st.cooldownUntil && st.cooldownUntil > Date.now()) continue;
+    const back = await DFY_LLM_ATTEMPTS[name](
+      keys[name], translation, sl, 2500, false, {});
+    if (!back.ok) continue;
+    const payload = 'Original:\n' + source + '\n\nBack-translation:\n' + back.text +
+      '\n\nSAME or DIFF?';
+    const judge = await DFY_LLM_ATTEMPTS[name](keys[name], payload, 'en', 1800, false,
+      { system: DFY_BACKCHECK_JUDGE_SYSTEM });
+    if (!judge.ok) continue;
+    const verdict = String(judge.text || '').trim().toUpperCase();
+    if (verdict.startsWith('SAME')) return { ok: true, checked: true, same: true, provider: name };
+    if (verdict.startsWith('DIFF')) return { ok: true, checked: true, same: false, provider: name };
+  }
+  return { ok: false, checked: false, error: 'backcheck-unavailable' };
+}
+
 // 兼容旧入口：单 Groq 调用（新链路走 dfyLlmTranslate 轮换）
 async function dfyGroqTranslate(msg) {
   const { keys } = await dfyLoadLlmKeysAndState();
@@ -443,6 +532,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'dfy-llm-translate' || msg.type === 'dfy-groq-translate') {
     dfyLlmTranslate(msg).then(sendResponse,
       (e) => sendResponse({ ok: false, status: 0, error: classify(e) }));
+    return true;
+  }
+  if (msg.type === 'dfy-llm-backcheck') {
+    dfyLlmBackCheck(msg).then(sendResponse,
+      (e) => sendResponse({ ok: false, checked: false, error: classify(e) }));
     return true;
   }
   if (msg.type === 'dfy-groq-transcribe') {
