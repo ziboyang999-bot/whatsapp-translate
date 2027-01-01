@@ -16,6 +16,7 @@ const cache = new Map();
 const pending = new Map();
 const failInfo = new Map();
 const persistCache = () => {};
+let dfyUserGlossary = []; const dfyGlossaryHash = () => ''; const strongHashOf = (t) => t; const dfyWaitCache = async () => {};
 async function fetchText(url, timeoutMs) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs || 4000);

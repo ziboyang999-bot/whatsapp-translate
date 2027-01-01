@@ -124,6 +124,7 @@ const cache = new Map(); const pending = new Map(); const failInfo = new Map();
 const persistCache = () => {};
 const strongHashOf = (t) => 's' + t.length + ':' + t;
 const dfyWaitCache = async () => {};
+let dfyUserGlossary = []; const dfyGlossaryHash = () => '';
 let googleUrls = [];
 async function fetchText(url) {
   googleUrls.push(url);

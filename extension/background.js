@@ -1,4 +1,9 @@
-// WhatsApp 翻译助手 background service worker v5.6.7
+// WhatsApp 翻译助手 background service worker v5.6.8
+// v5.6.8 七项整合改善：上下文加深到同聊天最近约6条；个人纠正记忆
+// （设置里「原文=固定译法」存本机，优先于内置术语）；语音转写门业词提示
+// +同音错词扩充、低置信不锁定；俚语缩写混语表+人名地名不乱译；数字/单位/
+// 货币/日期译后二次核对，不一致重译一次仍不一致未锁定；免费链路译文未锁定，
+// 大模型可用后自动升级替换（上限+冷却防烧额度）；每条译文旁小「重译」按钮。
 // v5.6.7 准确度组合（替代双模型投票，杨总定哪个好用用哪个）：
 // 1) 带上下文：入站翻译附同聊天前后各1-2条原文帮理解病句省略，只译当前句，
 //    上下文只发给用户已配置的 Groq/Gemini，免费链路不带（防泄露扩散）；
@@ -149,6 +154,39 @@ const DFY_GLOSSARY_PROMPT =
   '尺寸 = размер / size / розмір; 门洞 = дверной проём / door opening / дверний проріз; ' +
   '交期 = срок производства / lead time; 定金 = задаток / deposit; 尾款 = остаток / balance; ' +
   '目录 = каталог / catalog / каталог; 型号 = модель / model / модель. ';
+// v5.6.8 俚语/缩写/混语：聊天里客户常打缩写、混两种语言，整句按意思译。
+const DFY_SLANG_PROMPT =
+  'Chat slang/abbreviations (expand by meaning, never translate letter by letter): ' +
+  'Russian спс/спасиб=thanks, пож/пжл=please, щас=now, норм=ok/fine, ок=ok, ' +
+  'че/чё=what, скока=how much, тока=only, тож=also, мож=maybe, нада=need, ' +
+  'хз=don\'t know, имхо=in my opinion, кст=by the way, др=birthday/other by context, ' +
+  'лп/лучший друг by context, зп=salary, нал=cash, безнал=bank transfer, ' +
+  'предоплата/предоплату=prepayment, отгрузка/отгрузить=shipment/ship, ' +
+  'ж/д=railway, фура=truck, таможня=customs, растаможка=customs clearance; ' +
+  'English pls/plz=please, thx/tks=thanks, asap=as soon as possible, ' +
+  'btw=by the way, fyi=for your information, qty=quantity, pcs=pieces, ' +
+  'moq=minimum order quantity, eta=estimated arrival, cod=cash on delivery, ' +
+  'tt=telegraphic transfer/bank transfer, pi=proforma invoice, ci=commercial invoice, ' +
+  'bl=bill of lading, gw/nw=gross/net weight, cbm=cubic metres, u=you, ur=your, ' +
+  'wanna=want to, gonna=going to, dunno=don\'t know; ' +
+  'Ukrainian дякую=thanks, будь ласка=please, скільки=how much, треба=need, ' +
+  'зараз=now, добре=ok; Kazakh рахмет=thanks, қанша=how much, керек=need, ' +
+  'қазір=now, жақсы=ok (often typed in Russian letters: рахмет, канша, керек, казир, жаксы). ' +
+  'Customers often mix two languages in one message (e.g. Russian + Kazakh/Uzbek/English words): ' +
+  'understand the whole sentence as one meaning and translate it as one natural sentence, ' +
+  'do not switch languages word by word. ' +
+  'Personal names, company names and place names: keep the original spelling or use the ' +
+  'standard transliteration (Алматы=Almaty/阿拉木图, Ташкент=Tashkent/塔什干, ' +
+  'Бишкек=Bishkek/比什凯克, Душанбе=Dushanbe/杜尚别, Ашхабад=Ashgabat/阿什哈巴德); ' +
+  'never translate a name into a common noun. ';
+function dfyUserGlossaryPrompt(entries) {
+  const list = (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && e.from && e.to).slice(0, 100);
+  if (!list.length) return '';
+  return 'USER CORRECTION MEMORY (highest priority, overrides the built-in glossary): ' +
+    'whenever the source contains the left side, render it exactly as the right side: ' +
+    list.map((e) => String(e.from).slice(0, 80) + ' = ' + String(e.to).slice(0, 80)).join('; ') + '. ';
+}
 function dfyLlmSystemPrompt(tl, voice, opts) {
   const hard = !!(opts && opts.hard);
   const hasContext = !!(opts && opts.hasContext);
@@ -185,7 +223,8 @@ function dfyLlmSystemPrompt(tl, voice, opts) {
     'the way a native speaker would naturally say it in a business chat — never word-for-word Chinese-style ' +
     'translation. Keep numbers, prices, quantities, model numbers, sizes, lead times, phone numbers, links, ' +
     'emails and payment terms exactly unchanged; do not add or drop conditions, promises or questions. ' +
-    DFY_GLOSSARY_PROMPT +
+    DFY_GLOSSARY_PROMPT + DFY_SLANG_PROMPT +
+    dfyUserGlossaryPrompt(opts && opts.userGlossary) +
     (hasContext ? 'The user message may start with a [Context] block of neighbouring chat ' +
       'messages and then a [Translate this] block. Use the context ONLY to understand ' +
       'elliptical, misspelled or incomplete wording in the target sentence (e.g. a fragment ' +
@@ -217,7 +256,7 @@ async function dfyLoadLlmKeysAndState() {
   let got = {};
   try {
     got = await chrome.storage.local.get(
-      ['dfyGroqKeyV1', 'dfyGeminiKeyV1', 'dfyLlmStateV1']) || {};
+      ['dfyGroqKeyV1', 'dfyGeminiKeyV1', 'dfyLlmStateV1', 'dfyUserGlossaryV1']) || {};
   } catch (e) { /* 读不到就当没填，走免费链路 */ }
   const state = (got.dfyLlmStateV1 && typeof got.dfyLlmStateV1 === 'object')
     ? got.dfyLlmStateV1 : {};
@@ -227,6 +266,7 @@ async function dfyLoadLlmKeysAndState() {
       gemini: String(got.dfyGeminiKeyV1 || '').trim(),
     },
     state,
+    userGlossary: Array.isArray(got.dfyUserGlossaryV1) ? got.dfyUserGlossaryV1 : [],
   };
 }
 async function dfySaveLlmState(state) {
@@ -329,14 +369,17 @@ async function dfyLlmTranslate(msg) {
   if (!text.trim()) return { ok: false, status: 0, error: 'empty' };
   const tl = String(msg.tl || 'zh-CN');
   // v5.6.7 上下文：只拼进发给已配置模型的请求，免费链路在 content 不带上下文
-  const ctx = Array.isArray(msg.context)
-    ? msg.context.map((c) => String(c || '').trim().slice(0, 300)).filter(Boolean).slice(0, 4)
+  // v5.6.8 上下文加深：最近约6条，每条截240字、总长截1200字防烧额度
+  let ctx = Array.isArray(msg.context)
+    ? msg.context.map((c) => String(c || '').trim().slice(0, 240)).filter(Boolean).slice(-6)
     : [];
+  while (ctx.length > 1 && ctx.join('\n').length > 1200) ctx = ctx.slice(1);
   const payload = ctx.length
     ? '[Context]\n' + ctx.join('\n') + '\n\n[Translate this]\n' + text
     : text;
-  const extra = { hard: !!msg.hard, retry: !!msg.retry, hasContext: ctx.length > 0 };
-  const { keys, state } = await dfyLoadLlmKeysAndState();
+  const { keys, state, userGlossary } = await dfyLoadLlmKeysAndState();
+  const extra = { hard: !!msg.hard, retry: !!msg.retry, hasContext: ctx.length > 0,
+    userGlossary };
   const order = ['groq', 'gemini'].filter((name) => keys[name]);
   if (!order.length) return { ok: false, status: 0, error: 'no-key' };
   const deadline = Date.now() + (msg.hard ? 7000 : 4600);

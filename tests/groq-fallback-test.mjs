@@ -18,7 +18,8 @@ const pending = new Map();
 const failInfo = new Map();
 const persistCache = () => {};
 const strongHashOf = (t) => 's' + t.length + ':' + t; // v5.6.6 强哈希桩
-const dfyWaitCache = async () => {}; // v5.6.6 长久缓存已读回桩
+const dfyWaitCache = async () => {};
+let dfyUserGlossary = []; const dfyGlossaryHash = () => ''; // v5.6.6 长久缓存已读回桩
 let googleCalls = 0;
 async function fetchText() {
   googleCalls++;
@@ -38,8 +39,8 @@ globalThis.chrome = {
 globalThis.document = { querySelectorAll: () => [] };
 
 // eslint-disable-next-line no-eval
-eval(block + '\nglobalThis.__dfyTest = { translateNatural, translate, dfySetGroqEnabled, cachedZh };');
-const { translateNatural, translate, dfySetGroqEnabled, cachedZh } = globalThis.__dfyTest;
+eval(block + '\nglobalThis.__dfyTest = { translateNatural, translate, dfySetGroqEnabled, cachedZh, dfyKickUpgrades, dfyUpgradeState, dfyLlmStarts };');
+const { translateNatural, translate, dfySetGroqEnabled, cachedZh, dfyKickUpgrades, dfyUpgradeState, dfyLlmStarts } = globalThis.__dfyTest;
 await new Promise((r) => setTimeout(r, 10)); // 等 storage.get 回调开启大模型
 
 const SRC = 'Нам надо 200 штук, замок турецкий';
@@ -82,11 +83,16 @@ cache.clear(); groqCalls = 0; googleCalls = 0;
 assert.match(await translate(SRC, 'auto', 'zh-CN'), /GOOGLE-FALLBACK/);
 assert.equal(groqCalls, 0); assert.ok(googleCalls > 0);
 console.log('PASS no-key free chain');
-// 7b) v5.6.6 免费译文锁定：之后填了 Key 同一句也不重译换措辞
+// 7b) v5.6.8 免费译文未锁定：填了 Key 后自动升级替换并锁定
+assert.equal(dfyUpgradeState.size, 1, 'free result scheduled for upgrade');
 dfySetGroqEnabled(true, false); groqCalls = 0;
-assert.match(await translate(SRC, 'auto', 'zh-CN'), /GOOGLE-FALLBACK/);
-assert.equal(groqCalls, 0);
-console.log('PASS free translation locked forever');
+groqBehavior = async () => ({ ok: true, text: 'LLM: нужно 200 дверей, замок турецкий' });
+dfyLlmStarts.length = 0; // 测试里清每分钟限流窗口
+await dfyKickUpgrades();
+assert.ok(groqCalls >= 1, 'upgrade called llm');
+assert.match(await translate(SRC, 'auto', 'zh-CN'), /LLM/);
+assert.equal(dfyUpgradeState.size, 0);
+console.log('PASS free translation auto-upgraded and locked');
 // 8) 预置话术仍用人工译文，不发大模型
 dfySetGroqEnabled(true, false);
 groqCalls = 0;

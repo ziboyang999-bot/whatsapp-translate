@@ -13,6 +13,7 @@ const guessLang = (t) => (/[\u0400-\u04ff]/.test(t) ? 'ru' : 'en');
 const hashOf = (t) => t.length + ':' + t;
 const cache = new Map(); const pending = new Map(); const failInfo = new Map();
 const persistCache = () => {};
+let dfyUserGlossary = []; const dfyGlossaryHash = () => ''; const dfyWaitCache = async () => {};
 let lastGoogleQ = '';
 async function fetchText(url) {
   lastGoogleQ = decodeURIComponent(new URL(url).searchParams.get('q') || '');
@@ -135,4 +136,4 @@ for (const needle of ['eshik/narx', 'есік/баға', 'эшик/баа', 'д�
   assert.ok(bg.includes(needle), 'prompt missing lang terms: ' + needle);
 }
 console.log('PASS 提示词16语种术语');
-console.log('ALL PASS typo-fix 16语种 v5.6.7');
+console.log('ALL PASS typo-fix 16语种 v5.6.8');
