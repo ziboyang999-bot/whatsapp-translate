@@ -1,4 +1,8 @@
-// WhatsApp 翻译助手 v5.6.5（大肥鱼）
+// WhatsApp 翻译助手 v5.6.6（大肥鱼）
+// v5.6.6：同一句永远一个译法——文字/语音译文缓存从 sessionStorage 改长久保存
+// （chrome.storage.local，油猴版 localStorage），关浏览器/隔天/重启命中旧译文；
+// 任一引擎（大模型/免费链路）第一次译定即锁定，不再因限流回退后重试换措辞；
+// 旧 sessionStorage 缓存迁移延续原措辞；大模型 temperature 降 0。
 // v5.6.5：修语音串话与转写错译——缓存改音频哈希+消息ID双键、旧语音缓存作废；
 // 抓取只认本次点击后新建/播放的捕获且时长容差收紧，气泡时长不再误读时间戳；
 // 语音转写先纠同音错词再翻（大模型带ASR纠错提示），助手低置信标「听不清/不确定」
@@ -153,7 +157,7 @@
 // 助手加 /health 预检与明确启动提示，抓到音频但助手没开时给下载兜底。
 (function () {
   'use strict';
-  const DFY_VERSION = '5.6.5';
+  const DFY_VERSION = '5.6.6';
   if (window.__dfyWaTranslateVersion === DFY_VERSION) return; // 同版重复注入不叠加
   // 免刷新更新：新版注入前先让旧版 teardown（停观察器/定时器/监听、删旧 UI），
   // 旧版没有 teardown 时兜底删节点+清守卫（后台注入前也会先清一遍）。
@@ -2419,7 +2423,60 @@
   const failInfo = new Map();    // key -> {n, next} 失败退避，不反复请求
   const rowHash = new WeakMap(); // row -> 已处理正文hash
   const hashOf = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + t.length; };
-  // sessionStorage 缓存：页面刷新/虚拟列表重渲染后同步命中，不再请求、不再闪
+  // v5.6.6 强哈希（cyrb53 双路）：旧 hashOf 只有 32 位，长久缓存下撞键会把
+  // 别的句子的译文锁死给这句；新条目用强哈希，旧条目靠 legacy 键迁移命中。
+  const strongHashOf = (t) => {
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < t.length; i++) {
+      const c = t.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(36) + (h1 >>> 0).toString(36) + ':' + t.length;
+  };
+  // v5.6.6 长久缓存：同一句永远一个译法。以前只存 sessionStorage，关浏览器/
+  // 隔天就清空重翻，大模型每次措辞不同（В Китае у вас как угодно 两天两译）。
+  // 现存 chrome.storage.local（油猴版 localStorage 兜底），sessionStorage 只作
+  // 同步镜像+旧版迁移来源。条数与体积双上限防配额爆：文字最近 1000 条/约2.5MB。
+  const DFY_TEXT_CACHE_KEY = 'dfyCacheV566';
+  const DFY_TEXT_CACHE_MAX = 1000;
+  const DFY_TEXT_CACHE_BYTES = 2500000;
+  function dfyDurableGet(key) {
+    return new Promise((resolve) => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.get([key], (r) => {
+            void (chrome.runtime && chrome.runtime.lastError);
+            resolve(r && typeof r[key] === 'object' ? r[key] : null);
+          });
+          return;
+        }
+      } catch (e) { /* 走 localStorage */ }
+      try { resolve(JSON.parse(localStorage.getItem(key) || 'null')); }
+      catch (e) { resolve(null); }
+    });
+  }
+  function dfyDurableSet(key, val) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ [key]: val },
+          () => void (chrome.runtime && chrome.runtime.lastError));
+        return;
+      }
+    } catch (e) { /* 走 localStorage */ }
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* 配额满忽略 */ }
+  }
+  function dfyTrimEntries(map, maxItems, maxBytes) {
+    let entries = [...map].slice(-maxItems);
+    while (entries.length > 1 &&
+        JSON.stringify(Object.fromEntries(entries)).length > maxBytes) {
+      entries = entries.slice(Math.ceil(entries.length / 4));
+    }
+    return entries;
+  }
+  // 同步种子：旧 sessionStorage（dfyCacheV54）先入，页面一开就能命中不闪；
+  // 长久缓存异步读回后合并（同键以长久缓存为准，它是跨天定版），再回写合并结果。
   try {
     const saved = JSON.parse(sessionStorage.getItem('dfyCacheV54') || '{}');
     Object.entries(saved).slice(-300).forEach(([k, v]) => cache.set(k, v));
@@ -2429,9 +2486,21 @@
     if (saveTimer) return;
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      try { sessionStorage.setItem('dfyCacheV54', JSON.stringify(Object.fromEntries([...cache].slice(-300)))); } catch (e) { /* ignore */ }
+      const entries = dfyTrimEntries(cache, DFY_TEXT_CACHE_MAX, DFY_TEXT_CACHE_BYTES);
+      const obj = Object.fromEntries(entries);
+      dfyDurableSet(DFY_TEXT_CACHE_KEY, obj);
+      try { sessionStorage.setItem('dfyCacheV54', JSON.stringify(obj)); } catch (e) { /* ignore */ }
     }, 1000);
   }
+  const dfyCacheReady = dfyDurableGet(DFY_TEXT_CACHE_KEY).then((saved) => {
+    if (saved && typeof saved === 'object') {
+      Object.entries(saved).forEach(([k, v]) => { if (typeof v === 'string') cache.set(k, v); });
+      persistCache(); // 合并结果（含旧 session 迁移条目）回写长久缓存
+    }
+  }).catch(() => {});
+  // 等长久缓存读回再决定翻不翻（最多等 1.5 秒，读不到也不卡死翻译）
+  const dfyWaitCache = () => Promise.race([
+    dfyCacheReady, new Promise((r) => setTimeout(r, 1500))]);
   const normalizeZh = (t) => (t || '').split('\n').map((l) => l.trim()).join('\n')
     .replace(/\n{2,}/g, '\n').trim(); // 折叠空行，保留段落换行，消除大间距
   let autoTranslate = true;
@@ -2999,15 +3068,8 @@
   let dfyLlmEnabled = false;
   let dfyLlmLoaded = false;
   function dfyRefreshTranslations() {
-    // Key 刚填上/换掉：清掉免费链路旧译文与已插入气泡，按新链路重译可见消息
-    for (const k of [...cache.keys()]) {
-      if (k.startsWith('v565:free:') || k.startsWith('v55:') || k.startsWith('v54:free:')) cache.delete(k);
-    }
-    persistCache();
-    document.querySelectorAll('.dfy-translation').forEach((n) => n.remove());
-    document.querySelectorAll('[data-dfy-done]').forEach((n) => {
-      delete n.dataset.dfyDone; delete n.dataset.dfyPending;
-    });
+    // v5.6.6：同一句永远一个译法——Key 刚填上/换掉也不清旧译文重译，
+    // 已译定的句子措辞不变；新句子自然走大模型。只补扫未译消息。
     if (typeof scan === 'function') scan();
   }
   function dfySetLlmEnabled(provider, on, refresh) {
@@ -3024,14 +3086,12 @@
   try {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['dfyGroqKeyV1', 'dfyGeminiKeyV1'], (r) => {
-        const hadFree = [...cache.keys()].some(
-          (k) => k.startsWith('v565:free:') || k.startsWith('v55:') || k.startsWith('v54:free:'));
         dfyKeyTails.groq = dfyKeyTailOf(r && r.dfyGroqKeyV1);
         dfyKeyTails.gemini = dfyKeyTailOf(r && r.dfyGeminiKeyV1);
         dfySetLlmEnabled('groq', !!dfyKeyTails.groq, false);
         dfySetLlmEnabled('gemini', !!dfyKeyTails.gemini, false);
-        // 刚更新/刚打开页面时先按免费链路译了几条、Key 随后才读到：补刷一次
-        if (dfyLlmEnabled && hadFree) dfyRefreshTranslations();
+        // v5.6.6：已译定句子不因 Key 读到而换措辞，未译的补扫走大模型
+        if (dfyLlmEnabled) dfyRefreshTranslations();
       });
       if (chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener((changes, area) => {
@@ -3166,19 +3226,39 @@
     return { text: normalizeZh(out), llm: false };
   }
 
+  // v5.6.6 缓存键：规则版本+语种方向+voice标记+强哈希，不再按引擎分档——
+  // 任一引擎第一次译定即锁定，限流回退的免费译文下次也不重试大模型换措辞。
+  // 规则大改时升前缀（如 v567）即可作废；旧 v565 条目命中后迁移到新键延续措辞。
+  const dfyCacheKeyOf = (text, sl, tl, voice) =>
+    'v566:' + sl + '>' + tl + ':' + (voice ? 'voice:' : '') + strongHashOf(text);
+  function dfyLookupCache(text, sl, tl, voice) {
+    const key = dfyCacheKeyOf(text, sl, tl, voice);
+    if (cache.has(key)) return cache.get(key);
+    const legacy = ['v565:llm:', 'v565:free:'].map((p) =>
+      p + sl + '>' + tl + ':' + (voice ? 'voice:' : '') + hashOf(text));
+    for (const lk of legacy) {
+      if (cache.has(lk)) {
+        const v = cache.get(lk);
+        cache.set(key, v); persistCache(); // 迁移：旧措辞延续进长久缓存
+        return v;
+      }
+    }
+    return null;
+  }
   function translate(text, sl, tl, opts) {
-    // 缓存按引擎分开：填了 Key 后不吃免费链路旧译文；大模型失败回退出的
-    // 免费译文只存 free 档，下次仍会先试大模型，不被一次限流锁死。
-    const mode = dfyLlmEnabled ? 'llm' : 'free';
-    const key = 'v565:' + mode + ':' + sl + '>' + tl + ':' + ((opts && opts.voice) ? 'voice:' : '') + hashOf(text);
-    if (cache.has(key)) return Promise.resolve(cache.get(key));
+    const voice = !!(opts && opts.voice);
+    const key = dfyCacheKeyOf(text, sl, tl, voice);
+    const hit = dfyLookupCache(text, sl, tl, voice);
+    if (hit) return Promise.resolve(hit);
     if (pending.has(key)) return pending.get(key);
     const f = failInfo.get(key);
     if (f && (f.n >= 3 || Date.now() < f.next)) return Promise.reject(new Error('backoff'));
     const job = (async () => {
+      await dfyWaitCache(); // 长久缓存没读回前不抢翻，防隔天重翻换措辞
+      const hit2 = dfyLookupCache(text, sl, tl, voice);
+      if (hit2) return hit2;
       const r = await translateNatural(text, sl, tl, opts);
-      const storeKey = 'v565:' + (r.llm ? 'llm' : 'free') + ':' + sl + '>' + tl + ':' + ((opts && opts.voice) ? 'voice:' : '') + hashOf(text);
-      cache.set(storeKey, r.text); persistCache();
+      cache.set(key, r.text); persistCache();
       return r.text;
     })();
     pending.set(key, job);
@@ -3189,10 +3269,7 @@
     });
     return job;
   }
-  const cachedZh = (text) => (dfyLlmEnabled
-    ? cache.get('v565:llm:auto>zh-CN:' + hashOf(text))
-    : cache.get('v565:free:auto>zh-CN:' + hashOf(text)) ||
-      cache.get('v565:llm:auto>zh-CN:' + hashOf(text)));
+  const cachedZh = (text) => dfyLookupCache(text, 'auto', 'zh-CN', false);
 
   // ---------- 消息行定位（多重兜底） ----------
   function mainRoot() { return document.querySelector('#main') || document.body; }
@@ -3463,7 +3540,7 @@
       blocks[0].dataset.dfyMine = mine ? '1' : '0';
       row.dataset.dfyDone = hash; rowHash.set(row, hash); return; // 收养已有块
     }
-    // 缓存优先（含 sessionStorage 恢复的）：命中同步插入，零请求、措辞不变
+    // 缓存优先（含长久缓存/旧 session 迁移）：命中同步插入，零请求、措辞不变
     const hit = cachedZh(text);
     if (hit) { insertTranslation(row, text, hit, mine); return; }
     if (row.dataset.dfyPending === hash) return; // 同行同文请求中，不重复发
@@ -3943,19 +4020,39 @@
     : new Promise((r) => transcribeWaiters.push(r));
   const releaseSlot = () => { const w = transcribeWaiters.shift(); if (w) w(); else transcribeSlots++; };
   const voiceCache = new Map();
+  // v5.6.6：语音转写+译文长久保存（chrome.storage.local/油猴 localStorage），
+  // 同一音频哈希隔天命中旧转写旧译文；键只认音频哈希（转发到别的消息也命中，
+  // 不再带消息ID）。旧 dfyVoiceCacheV565 的 sha|mid 键迁移为纯 sha 键延续措辞。
+  const DFY_VOICE_CACHE_KEY = 'dfyVoiceCacheV566';
+  const dfyVoiceKeyOf = (k) => String(k).split('|mid:')[0];
   try { sessionStorage.removeItem('dfyVoiceCacheV32'); } catch (e) { /* 清旧串话缓存 */ }
   try { sessionStorage.removeItem('dfyVoiceCacheV331'); } catch (e) { /* v5.6.5 旧缓存只认消息ID会串话，作废 */ }
   try { Object.entries(JSON.parse(sessionStorage.getItem('dfyVoiceCacheV565') || '{}')).slice(-100)
-    .forEach(([k, v]) => voiceCache.set(k, v)); } catch (e) { /* ignore */ }
+    .forEach(([k, v]) => voiceCache.set(dfyVoiceKeyOf(k), v)); } catch (e) { /* ignore */ }
+  const dfyVoiceCacheReady = dfyDurableGet(DFY_VOICE_CACHE_KEY).then((saved) => {
+    if (saved && typeof saved === 'object') {
+      Object.entries(saved).forEach(([k, v]) => {
+        if (v && typeof v === 'object') voiceCache.set(dfyVoiceKeyOf(k), v);
+      });
+      saveVoiceCache();
+    }
+  }).catch(() => {});
   async function voiceKey(blob) {
     try {
       const h = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
       return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
     } catch (e) { return null; } // 哈希失败就不缓存，绝不用大小当键（会撞）
   }
+  let voiceSaveTimer = null;
   function saveVoiceCache() {
-    try { sessionStorage.setItem('dfyVoiceCacheV565',
-      JSON.stringify(Object.fromEntries([...voiceCache].slice(-100)))); } catch (e) { /* ignore */ }
+    if (voiceSaveTimer) return;
+    voiceSaveTimer = setTimeout(() => {
+      voiceSaveTimer = null;
+      // 最近 300 条/约1.5MB 双上限，写入节流防频繁写存储
+      const obj = Object.fromEntries(dfyTrimEntries(voiceCache, 300, 1500000));
+      dfyDurableSet(DFY_VOICE_CACHE_KEY, obj);
+      try { sessionStorage.setItem('dfyVoiceCacheV565', JSON.stringify(obj)); } catch (e) { /* ignore */ }
+    }, 1000);
   }
   function setVoiceOut(out, text, compact) {
     out.textContent = text;
@@ -4014,10 +4111,12 @@
       return;
     }
     try {
-      const mid = messageIdOf(row);
-      // v5.6.5：缓存键必须含音频哈希——只认消息ID时抓错音频/ID复用会串成同一条译文
+      // v5.6.6：缓存键只认音频哈希——同一音频隔天/转发命中旧转写旧译文，
+      // 措辞不变；哈希不同绝不串话（v5.6.5 防串话靠哈希本身，不靠消息ID）
       const sha = await voiceKey(blob);
-      const key = sha ? 'sha:' + sha + '|mid:' + mid : null;
+      const key = sha ? 'sha:' + sha : null;
+      await Promise.race([dfyVoiceCacheReady,
+        new Promise((r) => setTimeout(r, 1500))]); // 长久缓存读回再查
       let hit = key ? voiceCache.get(key) : null;
       if (!hit) {
         stage('排队转写…');

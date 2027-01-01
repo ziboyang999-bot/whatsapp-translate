@@ -17,6 +17,8 @@ const cache = new Map();
 const pending = new Map();
 const failInfo = new Map();
 const persistCache = () => {};
+const strongHashOf = (t) => 's' + t.length + ':' + t; // v5.6.6 强哈希桩
+const dfyWaitCache = async () => {}; // v5.6.6 长久缓存已读回桩
 let googleCalls = 0;
 async function fetchText() {
   googleCalls++;
@@ -66,7 +68,7 @@ const t0 = Date.now();
 r = await translateNatural(SRC, 'auto', 'zh-CN');
 assert.equal(r.llm, false); assert.ok(Date.now() - t0 < 6500, 'timeout fallback too slow');
 console.log('PASS timeout fallback', Date.now() - t0, 'ms');
-// 6) 缓存分档：LLM 成功存 llm 档，第二次命中零请求
+// 6) 缓存锁定：LLM 成功存档，第二次命中零请求
 cache.clear(); groqCalls = 0; googleCalls = 0;
 groqBehavior = async () => ({ ok: true, text: 'LLM: нужно 200 дверей, замок турецкий' });
 assert.match(await translate(SRC, 'auto', 'zh-CN'), /LLM/);
@@ -80,6 +82,11 @@ cache.clear(); groqCalls = 0; googleCalls = 0;
 assert.match(await translate(SRC, 'auto', 'zh-CN'), /GOOGLE-FALLBACK/);
 assert.equal(groqCalls, 0); assert.ok(googleCalls > 0);
 console.log('PASS no-key free chain');
+// 7b) v5.6.6 免费译文锁定：之后填了 Key 同一句也不重译换措辞
+dfySetGroqEnabled(true, false); groqCalls = 0;
+assert.match(await translate(SRC, 'auto', 'zh-CN'), /GOOGLE-FALLBACK/);
+assert.equal(groqCalls, 0);
+console.log('PASS free translation locked forever');
 // 8) 预置话术仍用人工译文，不发大模型
 dfySetGroqEnabled(true, false);
 groqCalls = 0;

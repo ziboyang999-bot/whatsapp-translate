@@ -1,4 +1,5 @@
-// WhatsApp 翻译助手 background service worker v5.6.5
+// WhatsApp 翻译助手 background service worker v5.6.6
+// v5.6.6：Groq/Gemini temperature 降 0，同一句措辞尽量稳定（长久缓存锁定为主）。
 // v5.6.5：语音转写翻译带 ASR 纠错提示——同音误听先还原原意，听不清标不确定不编造。
 // v5.6.1：翻译先纠错——大模型提示词要求默默纠正客户原文的拼写/语法/口语
 // 省略/打字错误后按原意翻（тонаж 是 тоннаж 吨位拼错，不能按 тон 语气翻），
@@ -219,7 +220,7 @@ async function dfyGroqAttempt(key, text, tl, timeoutMs, voice) {
           { role: 'system', content: dfyLlmSystemPrompt(tl, voice) },
           { role: 'user', content: text },
         ],
-        temperature: 0.2,
+        temperature: 0,
         reasoning_effort: 'low',
         include_reasoning: false,
         max_completion_tokens: Math.min(1200, Math.max(512, text.length * 4)),
@@ -254,6 +255,7 @@ async function dfyGeminiAttempt(key, text, tl, timeoutMs, voice) {
           systemInstruction: { parts: [{ text: dfyLlmSystemPrompt(tl, voice) }] },
           contents: [{ role: 'user', parts: [{ text }] }],
           generationConfig: {
+            temperature: 0,
             maxOutputTokens: Math.min(1200, Math.max(512, text.length * 4)),
             // 3.5 Flash-Lite 支持 MINIMAL（默认也是最低档），翻译求快不求推理
             thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: false },

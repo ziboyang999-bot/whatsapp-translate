@@ -31,9 +31,9 @@ console.log('PASS ASR同音纠错',fixed);
 // 6 正常句不改坏
 assert.equal(fixAsrText('Хорошо, пришлите каталог','ru'),'Хорошо, пришлите каталог');
 // 7 缓存双键+旧缓存作废
-assert.match(content,/sha:' \+ sha \+ '\|mid:' \+ mid/);
+assert.match(content,/const key = sha \? 'sha:' \+ sha : null;/); // v5.6.6 键只认音频哈希
 assert.match(content,/removeItem\('dfyVoiceCacheV331'\)/);
-assert.match(content,/dfyVoiceCacheV565/);
+assert.match(content,/dfyVoiceCacheV566/); assert.match(content,/dfyVoiceCacheV565/); // 旧缓存迁移来源保留
 // 8 不确定标示 + LLM ASR提示 + helper beam5/uncertain
 assert.match(content,/听不清\/不确定/);
 assert.match(bg,/speech-recognition transcript/); assert.match(bg,/听不清/);

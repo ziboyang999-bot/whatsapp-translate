@@ -14,6 +14,8 @@ const guessLang = (t) => (/[\u0400-\u04ff]/.test(t) ? 'ru' : 'en');
 const hashOf = (t) => t.length + ':' + t;
 const cache = new Map(); const pending = new Map(); const failInfo = new Map();
 const persistCache = () => {};
+const strongHashOf = (t) => 's' + t.length + ':' + t; // v5.6.6 强哈希桩
+const dfyWaitCache = async () => {}; // v5.6.6 长久缓存已读回桩
 let googleCalls = 0;
 async function fetchText() {
   googleCalls++;
